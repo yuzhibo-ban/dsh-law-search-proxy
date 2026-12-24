@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 语法校验
+        run: |
+          node --check src/dsh-search-proxy.js
+          node --check scripts/test-upstream-auth.js
+          node -e "['package.json','config/proxy-settings.example.json','config/npc-setting.example.json','config/job-intel.example.json'].forEach(f=>JSON.parse(require('fs').readFileSync(f)))"
+      - name: 敏感信息扫描
+        run: |
+          set +e
+          grep -rInE '(sk-[A-Za-z0-9]{20,}|[0-9a-f]{32}\.[A-Za-z0-9]{10,}|C:\\\\Users\\\\)' \
+            --include='*.js' --include='*.json' --include='*.yml' --include='*.md' \
+            --include='*.ps1' --include='*.vbs' .
+          rc=$?
+          if [ $rc -eq 0 ]; then
+            echo "::error::检测到疑似凭据或个人路径，请脱敏后重提"
+            exit 1
+          fi
+          echo "OK: 未发现疑似敏感信息"

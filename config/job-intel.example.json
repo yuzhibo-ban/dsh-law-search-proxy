@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "updated_at": "1970-01-01T00:00:00Z",
+  "items": [],
+  "_schema": {
+    "items": "招聘/岗位情报条目数组",
+    "item_fields": [
+      "company",
+      "position",
+      "location",
+      "requirements",
+      "deadline",
+      "source_url",
+      "published_at",
+      "apply_method",
+      "raw_snippet",
+      "angle",
+      "source_engine",
+      "score",
+      "priority",
+      "reasons",
+      "expired",
+      "flags",
+      "first_seen",
+      "last_seen",
+      "status"
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "_meta": {
+    "file": "dsh-search-proxy NPC 官方检索通道设置",
+    "version": "2026-11-27",
+    "saved_at": "2026-11-27"
+  },
+  "settings": {
+    "ENABLE_NPC_API": "true",
+    "NPC_DEBUG": "false",
+    "NPC_ENDPOINT": "https://flk.npc.gov.cn/law-search/search/list",
+    "NPC_DETAIL_ENDPOINT": "flfgDetails",
+    "NPC_TIMEOUT_MS": "3000",
+    "NPC_CHAIN_BUDGET_MS": "7000",
+    "NPC_THROTTLE_MS": "120",
+    "NPC_TOP_N": "3",
+    "NPC_SLICE_CHARS": "500",
+    "NPC_HIT_TAG": "[官方·国家法律法规数据库]"
+  },
+  "rules": [
+    "别名表识别法名→runStatuteSearch 原分支；未识别→buildLooseStatute 宽松识别后先试官方库",
+    "官方命中(result_count>0)→sliceArticle 截 500 字→打 [官方·国家法律法规数据库] 标签，channel=npc_api，不发 Bing",
+    "官方失败/0条/正文不含\"第X条\"→记 npc_reason 后降级 Bing，channel=bing*",
+    "详情页 title 与目标法名做主体名比对，不符记 npc_title_reject 并拒绝",
+    "日志必带字段：channel、statute_source、npc_hit、npc_title、npc_slice_chars、npc_ms、npc_reason、npc_title_reject、npc_gbrq、npc_flxz"
+  ],
+  "baseline": {
+    "民诉法解释第93条": "npc_api/114字/1453ms",
+    "数据安全法第5条": "npc_api/96字/1306ms",
+    "个保法第13条": "npc_api/103字/1249ms",
+    "民法典188条": "npc_api/81字/1436ms",
+    "刑法第3条": "npc_api/48字/1262ms",
+    "数据安全法第200条": "bing/no-body/2483ms"
+  },
+  "rollback": {
+    "ENABLE_NPC_API": "false",
+    "note": "仅关闭官方通道，其余配置不动"
+  }
+}

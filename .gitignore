@@ -1,0 +1,41 @@
+# 依赖
+node_modules/
+package-lock.json
+
+# 运行时产物：日志、缓存、抓包，一律不入库
+logs/
+cache/
+temp/
+captures/
+*.log
+*.jsonl
+*.zip
+
+# 本地真实配置（仅提交 *.example.*）
+config/proxy-settings.json
+config/npc-cache.json
+config/npc-setting.json
+config/job-intel.json
+config/cordis.patch.yml
+config/*.local.json
+
+# 凭据
+.credentials.yaml
+.credentials*
+.env
+.env.*
+*.pem
+*.p12
+
+# 备份与归档
+*.bak
+*.bak-*
+*.bak.*
+archive-*/
+rollback/
+dashboard-shot.png
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini

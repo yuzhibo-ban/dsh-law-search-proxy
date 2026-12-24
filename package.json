@@ -1,0 +1,27 @@
+{
+  "name": "dsh-law-search-proxy",
+  "version": "3.0.0",
+  "description": "Tool-gating reverse proxy for legal information retrieval: separates fast no-tool search from tool-enabled document tasks, with official statute lookup and log redaction.",
+  "main": "src/dsh-search-proxy.js",
+  "license": "MIT",
+  "private": false,
+  "keywords": [
+    "llm",
+    "proxy",
+    "rag",
+    "legal-retrieval",
+    "tool-gating",
+    "openai-compatible"
+  ],
+  "scripts": {
+    "start": "node src/dsh-search-proxy.js",
+    "doctor": "node src/dsh-search-proxy.js --doctor",
+    "test:upstream": "node scripts/test-upstream-auth.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "undici": "^7.30.5"
+  }
+}
