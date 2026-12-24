@@ -68,7 +68,7 @@
 ### 安装
 
 ```bash
-git clone https://gitee.com/zhangjingcheng-law/dsh-law-search-proxy.git
+git clone https://github.com/zhangjingcheng-law/dsh-law-search-proxy.git
 cd dsh-law-search-proxy
 cp config/proxy-settings.example.json config/proxy-settings.json
 # 编辑 config/proxy-settings.json，填入你的上游地址与 Key
