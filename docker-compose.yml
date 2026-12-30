@@ -1,0 +1,24 @@
+services:
+  dsh-search-proxy:
+    build: .
+    image: dsh-search-proxy:generic
+    container_name: dsh-search-proxy-generic
+    restart: unless-stopped
+    ports:
+      # 宿主机仅绑定回环，避免把代理暴露到公网
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /app/data
+      LOG_DIR: /app/logs
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

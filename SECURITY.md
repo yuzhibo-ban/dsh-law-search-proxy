@@ -1,39 +1,64 @@
 # 安全策略
 
+适用于 `generic-v1` 分支 / `v1.0.0-generic` Release（通用版）。
+
 ## 报告问题
 
-如发现凭据泄漏、脱敏绕过或注入风险，请勿公开提 Issue，直接私下联系维护者。确认后会在下个版本修复并在 `docs/changelog.md` 记录。
+如发现凭据泄漏、脱敏绕过、注入风险或越权访问，请勿公开提 Issue，通过仓库所有者邮箱或 GitHub Security Advisory 私下联系维护者。确认后会在下个 Release 修复并在 Release Notes 中记录。
 
-## 本仓库的脱敏约定
+## 凭据处理
 
-公开仓库中**不存在**以下内容，提交 PR 时同样禁止引入：
-
-| 类别 | 处理方式 |
+| 类别 | 约定 |
 | --- | --- |
-| API Key / Token | 仅通过环境变量或本地 `config/proxy-settings.json` 注入；样例文件为空值或 `<YOUR_...>` 占位符 |
-| 上游服务域名 | 样例统一为 `your-upstream.example.com`，不提交真实中转或商业通道地址 |
-| 个人绝对路径 | 统一写 `%USERPROFILE%` 或相对路径，不出现真实用户名与用户目录 |
-| 运行日志 / 抓包 | `logs/`、`captures/` 不入库；日志本体写入前已按字段白名单与长度上限脱敏 |
-| 缓存与真实配置 | `cache/`、`config/*.json`（除 `*.example.*`）不入库 |
-| 历史备份 | `*.bak*`、`archive-*/`、`*.zip` 不入库 |
-| 第三方个人信息 | 招聘情报类数据仅提交结构示例（`items: []`），不提交真实条目 |
+| 上游 API Key | 仅通过环境变量 `UPSTREAM_API_KEY` / `UPSTREAMS[].apiKey` / 本地 `.env` 注入；`.env.example` 与 `config.example.json` 只留空值或占位符 |
+| 客户端鉴权 | 默认透传请求头 `Authorization`；代理自身不持有、不落盘任何客户端密钥 |
+| 本机凭据文件 | 通用版**默认不读取** `~/.dsh/.credentials.yaml`；仅在显式设置 `ALLOW_DSH_CREDENTIALS=1` 时作为最后兜底 |
+| 上游域名 | 文档与样例统一使用 `api.example.com`，不提交真实中转或商业通道地址 |
 
-## 运行时数据落盘位置
+## 入库禁止清单
 
-- `logs/`：JSONL 格式，字段含查询长度、检索词、命中域名、工具门控往返计数、耗时；不含请求正文与 Key
-- `captures/`：仅在开启抓包时写入，正文剥离媒体与 Base64，单字段超 2000 字符截断，`messages` 仅保留首尾各 6 条
-- 真实请求头默认不落盘，需显式设置 `DSH_CAPTURE_AUTH` 才会记录
+以下内容**不得**出现在仓库任何提交中，`.gitignore` 已覆盖，CI 中 `secret-scan` job 会拦截：
 
-即便如此，日志中仍可能包含用户查询主题，公开分享前请自行清理 `logs/` 与 `captures/`。
+- `.env`、`.credentials.yaml`、`*.pem`、`*.key`、`id_rsa*`、`id_ed25519*`
+- `job-intel.json`、`npc-cache.json`、`npc-setting.json`
+- `logs/`、`data/`、`temp/`、`*.log`、`*.jsonl`
+- `node_modules/`、`*.bak`、`*.bak-*`
+- 个人绝对路径（`C:\Users\<name>\`、`/Users/<name>/`）
+
+提交前本地自检：
+
+```bash
+npm run scan:secrets   # 命中真实密钥特征时退出码 1
+```
+
+## 日志脱敏
+
+- 落盘位置：`${LOG_DIR}/proxy-YYYY-MM-DD.jsonl`，按天切分，不入库。
+- 白名单字段：`method / path / status / durationMs / upstream / model / toolMode / rounds / tools`；请求体只记长度与条数，不记原文。
+- 剥离与截断：`data:` URI、超长 Base64 段、超长 URL 被移除；单字段 > 2000 字符截断；`messages` 视图仅保留首尾各 6 条。
+- 抓包视图额外剥离 `image_url / video_url / input_audio / file_data`。
+
+即便如此，日志仍可能包含查询主题等业务信息，对外分享前请自行清理 `logs/`。
+
+## 网络暴露
+
+- 默认监听 `127.0.0.1:8080`，仅供本机客户端使用。
+- 代理**不做多租户隔离**。若需跨机访问，请在前面加带鉴权的反向代理（Nginx / Caddy / Cloudflare Access）并启用 TLS，不要直接把端口开到公网。
+- `Dockerfile` 与 `docker-compose.yml` 以非 root 用户运行，宿主机端口仅绑定回环。
+
+## 依赖与供应链
+
+- 运行时**零第三方依赖**，仅使用 Node.js 标准库（`http`、`https`、`fs`、`path`、`os`、`url`、`zlib` 等），无 `npm install` 步骤。
+- CI 在 Node 18 / 20 / 22 三个版本上执行语法检查、冒烟测试、密钥扫描与容器健康检查。
 
 ## 凭据轮换建议
 
-一旦怀疑 Key 曾经出现在任何提交、截图、日志或备份中，视为已泄漏处理：
+一旦怀疑某个 Key 曾出现在任何提交、截图、日志或备份中，视为已泄漏：
 
 1. 立即在服务商侧吊销并重新签发；
-2. 检查本地 `config/proxy-settings.json` 与环境变量是否同步更新；
-3. 若已推送到远端，仅删除文件无效——历史提交仍可取回，需重写历史或直接重建仓库。
+2. 更新 `.env` / 环境变量并重启实例；
+3. 若已推送到远端，删除文件无效——历史提交仍可取回，需重写历史或重建仓库。
 
 ## 支持范围
 
-仅对当前主分支的最新提交提供修复。历史版本与自行修改的分支不在支持范围内。
+仅对 `generic-v1` 分支最新提交提供修复。`main` 分支为个人生产定制版，不在支持范围内。

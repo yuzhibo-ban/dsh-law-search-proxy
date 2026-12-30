@@ -1,0 +1,31 @@
+[Unit]
+Description=DSH Search Proxy (Generic Edition)
+Documentation=https://github.com/yuzhibo-ban/dsh-law-search-proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 按实际部署路径调整
+WorkingDirectory=/opt/dsh-search-proxy
+EnvironmentFile=/opt/dsh-search-proxy/.env
+ExecStart=/usr/bin/node /opt/dsh-search-proxy/dsh-search-proxy.js
+Restart=on-failure
+RestartSec=3
+
+# 建议以独立低权限用户运行
+User=dshproxy
+Group=dshproxy
+
+# 加固项（按需放宽）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/dsh-search-proxy/data /opt/dsh-search-proxy/logs
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

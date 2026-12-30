@@ -1,41 +1,40 @@
-# 依赖
+# ── 依赖与构建产物 ─────────────────────────────────────────────
 node_modules/
 package-lock.json
+pnpm-lock.yaml
 
-# 运行时产物：日志、缓存、抓包，一律不入库
+# ── 运行时数据与日志（严禁入库）────────────────────────────────
+data/
 logs/
-cache/
-temp/
-captures/
 *.log
 *.jsonl
-*.zip
+npc-cache.json
+job-intel.json
+npc-setting.json
 
-# 本地真实配置（仅提交 *.example.*）
-config/proxy-settings.json
-config/npc-cache.json
-config/npc-setting.json
-config/job-intel.json
-config/cordis.patch.yml
-config/*.local.json
-
-# 凭据
-.credentials.yaml
-.credentials*
+# ── 密钥与本地配置（严禁入库）──────────────────────────────────
 .env
 .env.*
+!.env.example
+.credentials.yaml
+credentials.yaml
 *.pem
-*.p12
+*.key
+id_rsa*
+id_ed25519*
 
-# 备份与归档
+# ── 备份与临时文件 ─────────────────────────────────────────────
 *.bak
 *.bak-*
-*.bak.*
-archive-*/
-rollback/
-dashboard-shot.png
+*.tmp
+temp/
+.tmp/
+*.orig
+*.rej
 
-# 系统
+# ── 个人环境与编辑器 ───────────────────────────────────────────
 .DS_Store
 Thumbs.db
-desktop.ini
+.vscode/
+.idea/
+*.code-workspace

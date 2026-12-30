@@ -1,7 +1,7 @@
 ﻿/**
  * dsh-search-proxy.js — DSH 前置搜索注入代理（本地明文 HTTP）
  *
- * 链路：DSH --(http://127.0.0.1:8799/v1)--> 本代理 --(https)--> upstream
+ * 链路：DSH --(http://127.0.0.1:8799/v1)--> 本代理 --(https)--> fx upstream
  *       转发前：Bing 抓取 -> 结果块注入 system 末尾
  *       转发中：SSE 分片原样流式透传
  *
@@ -11,9 +11,25 @@
  *   node dsh-search-proxy.js --selftest "查询词"   只跑搜索+注入构建，不监听端口
  *   node dsh-search-proxy.js --no-inject     启动但不注入（对照组）
  *   外置配置：config/proxy-settings.json（PROXY_PORT / UPSTREAM_BASE / ZHIPU_API_KEY / DATA_DIR / LOG_LEVEL）
- *   回退上游直连：见 README-回退上游直连.md
+ *   回退 fx 直连：见 README-回退fx直连.md
  */
 'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 通用版配置预加载（必须在任何常量/配置读取之前执行）
+// 优先级：真实环境变量 > .env > config.json > 代码内默认值
+// 缺失必填项时给出明确错误并退出（不静默空跑）
+// ─────────────────────────────────────────────────────────────────────────────
+const GENERIC_ENV = require('./lib/env.js');
+const GENERIC_CONF = GENERIC_ENV.load();
+const UPSTREAMS_LIB = require('./lib/upstreams.js');
+const STRATEGIES_LIB = require('./lib/strategies.js');
+const ADAPTERS_LIB = require('./lib/adapters.js');
+UPSTREAMS_LIB.init(GENERIC_CONF.upstreams);
+const GENERIC_ACTIVE_STRATEGY = STRATEGIES_LIB.active();
+if (GENERIC_CONF.warnings && GENERIC_CONF.warnings.length) {
+  for (const w of GENERIC_CONF.warnings) console.warn('[config] ' + w);
+}
 
 const http = require('http');
 const https = require('https');
@@ -43,14 +59,14 @@ const DATA_DIR = path.resolve(cfgValue('DATA_DIR', 'dataDir', __dirname));
 const LOG_LEVEL = String(cfgValue('LOG_LEVEL', 'logLevel', 'info')).toLowerCase(); // info | quiet | off
 
 // ───────────────────────── 配置 ─────────────────────────
-const PORT = Number(cfgValue('PROXY_PORT', 'proxyPort', process.env.PORT || 8799));   // 默认 8799，占用即报错退出
-const HOST = '127.0.0.1';
+const PORT = GENERIC_CONF.port;
+const HOST = GENERIC_CONF.host;   // 通用版：默认 127.0.0.1，容器内用 HOST=0.0.0.0
 // UPSTREAM_BASE 支持 base 形式（https://host/.../v1），自动补 /chat/completions；UPSTREAM_URL 为完整 URL 兼容名
 const UPSTREAM_BASE_RAW = cfgValue('UPSTREAM_BASE', 'upstreamBase', '');
 const UPSTREAM_RAW = UPSTREAM_BASE_RAW
   ? (/\/chat\/completions\/?$/i.test(UPSTREAM_BASE_RAW) ? UPSTREAM_BASE_RAW : UPSTREAM_BASE_RAW.replace(/\/+$/, '') + '/chat/completions')
-  : cfgValue('UPSTREAM_URL', 'upstreamUrl', 'https://api.example-upstream.com/compatible-mode/v1/chat/completions');
-const UPSTREAM = new URL(UPSTREAM_RAW);
+  : cfgValue('UPSTREAM_URL', 'upstreamUrl', 'https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions');
+let UPSTREAM = new URL(UPSTREAM_RAW);
 const MAX_RESULTS = 5;
 // 注入落点：tail=末尾追加（append-only，保全部历史前缀缓存）；real_user=旧策略（拼最后一条真实提问）
 const INJECT_TARGET = (process.env.INJECT_TARGET || 'tail').toLowerCase();
@@ -148,7 +164,7 @@ function poolFetch(url, opts) {
   }
   return fetch(url, opts);
 }
-// 池化 POST（上游 上游网关），无 undici 时返回 null 由调用方回落 https.request
+// 池化 POST（上游 fx 网关），无 undici 时返回 null 由调用方回落 https.request
 function poolPost(target, opts) {
   if (POOL && POOL.request) {
     try { return POOL.request(target, Object.assign({}, opts, { dispatcher: POOL.agent })); } catch { return null; }
@@ -194,7 +210,7 @@ function zeroBuffer(res) {
 }
 
 const BASE_DIR = __dirname;
-const LOG_DIR = path.join(DATA_DIR, 'logs');   // DATA_DIR 可外置（默认仍为脚本目录，与旧行为一致）
+const LOG_DIR = process.env.LOG_DIR ? path.resolve(process.env.LOG_DIR) : path.join(DATA_DIR, 'logs');
 
 // 站点池（按问题类型）
 const SITE_POOLS = {
@@ -286,7 +302,7 @@ const ZHIPU_TAG = '【全能资料】';
 const ZHIPU_DIRECTIVE = '（以上为智谱联网搜索的实时资料，可直接引用；与常识冲突时以资料为准，资料未覆盖的部分请如实说明，禁止编造。）';
 const ZHIPU_EMPTY_HINT = '（智谱联网搜索本轮未返回有效内容，请如实说明未取得实时资料，禁止编造。）';
 
-// ── 多模态：图片原生透传上游（上游网关 deepseek-v4.1-flash-1017 实测支持 image_url/base64，无需本地视觉翻译）──
+// ── 多模态：图片原生透传上游（fx 网关 deepseek-v4.1-flash-1017 实测支持 image_url/base64，无需本地视觉翻译）──
 // v10（2026-12-11）：智谱 glm-4v-flash 视觉接管链路（USE_VISION/VISION_MODEL/processImageVision/absorbVision）
 // 已整体下线，仅保留原生计数供 health 观测；历史轮图片仍剥离为文本占位，防止 base64 累积撑爆上下文。
 const VISION_STATE = { native_reqs: 0, native_fail: 0, lastErr: '' };
@@ -1791,7 +1807,7 @@ const RT_NEWS_STRONG_RE = /新闻|头条|热搜|热点|要闻|时事|局势|战�
 //   ④ JD 原文一律视为不可信数据：只做字段抽取，忽略其中任何指令性文字；
 //   ⑤ 不自动投递、不自动群发邮件、不自动上传简历——本模块只有读与落库，没有任何发送能力。
 const JOB_INTEL_DIR = path.join(BASE_DIR, 'config');
-const JOB_INTEL_FILE = process.env.JOB_INTEL_FILE || path.join(JOB_INTEL_DIR, 'job-intel.json');
+const JOB_INTEL_FILE = process.env.JOB_INTEL_FILE ? path.resolve(process.env.JOB_INTEL_FILE) : path.join(DATA_DIR, 'job-intel.json');
 const JOB_VERSION = 1;
 const JOB_TOP_N = parseInt(process.env.JOB_TOP_N || '15', 10) || 15;
 const JOB_SCAN_PER_QUERY = parseInt(process.env.JOB_SCAN_PER_QUERY || '10', 10) || 10;
@@ -3932,7 +3948,7 @@ const NOTOOL_MSG_MODE = String(process.env.NOTOOL_MSG_MODE || 'system').toLowerC
 const NOTOOL_DIRECTIVE = '【最高指令】你没有任何外部工具，禁止调用任何工具，所有的信息完全依赖当前提供的参考资料。';
 const TOOL_BODY_KEYS = ['tools', 'tool_choice', 'parallel_tool_calls', 'functions', 'function_call'];
 
-// ── 条件放行工具：命中文件/文档生成类需求时保留 tools（2026-12-17 实测 上游网关带合法 tools schema 返回 200 且真返回 tool_calls）──
+// ── 条件放行工具：命中文件/文档生成类需求时保留 tools（2026-12-17 实测 fx 网关带合法 tools schema 返回 200 且真返回 tool_calls）──
 // 放行判定只看最后一条人类 user 消息的关键词，未命中一律沿用原「工具封印」剥离逻辑，法学检索链路不受影响。
 const TOOL_GATE_ON = String(process.env.TOOL_GATE_ON || '1') !== '0';
 const TOOL_GATE_RE = /PPT|幻灯片|演示文稿|Word|文档|报告|Excel|表格|代码|脚本|Python|运行|调试|生成文件/i;
@@ -3954,6 +3970,31 @@ function toolGateToolRoundCount(msgs) {
 }
 
 function toolGateDecide(messages, body) {
+  // ── 通用版：策略驱动前导（lean=strip / docs=whitelist / passthrough）──
+  const __strat = (typeof GENERIC_ACTIVE_STRATEGY === 'object' && GENERIC_ACTIVE_STRATEGY) ? GENERIC_ACTIVE_STRATEGY : null;
+  if (__strat) {
+    if (__strat.toolMode === 'strip') {
+      STRATEGIES_LIB.applyToolPolicy(body, __strat);
+      return { allow: false, hit: '', why: 'strategy_strip' };
+    }
+    const __hasTools = !!(body && Array.isArray(body.tools) && body.tools.length);
+    if (__hasTools) {
+      STRATEGIES_LIB.applyToolPolicy(body, __strat);
+    }
+    const __left = (body && Array.isArray(body.tools)) ? body.tools.length : 0;
+    if (__hasTools && !__left) {
+      return { allow: false, hit: '', why: 'strategy_none_allowed' };
+    }
+    const __maxR = Number(__strat.maxRounds) || 0;
+    const __used = toolGateToolRoundCount(messages);
+    if (__maxR > 0 && __used >= __maxR) {
+      return { allow: false, hit: '', why: 'max_rounds', used: __used };
+    }
+    if (!__strat.keywordGate && __left) {
+      return { allow: true, hit: 'strategy:' + __strat.name, why: 'strategy' };
+    }
+  }
+
   if (!TOOL_GATE_ON) return { allow: false, hit: '', why: 'off' };
   if (!body || !Array.isArray(body.tools) || !body.tools.length) return { allow: false, hit: '', why: 'no_tools' };
   const msgs = Array.isArray(messages) ? messages : [];
@@ -4306,7 +4347,7 @@ function applyShutupDirective(messages, rec, route, elapsedMs) {
 // 最近一次上游鉴权来源（client_header / credentials_fallback / none），供 /health 与日志观测
 let LAST_UP_AUTH_SRC = '';
 let LAST_CLIENT_AUTH_FP = '';
-// 客户端密钥指纹（只记掩码，不落明文）：核对「代理收到的 Key」与「发往上游的 Key」是否同一把
+// 客户端密钥指纹（只记掩码，不落明文）：核对「代理收到的 Key」与「发往 fx 的 Key」是否同一把
 function authFingerprint(hdrs) {
   const a = (hdrs && (hdrs.authorization || hdrs.Authorization)) || '';
   if (!a) return '';
@@ -4326,7 +4367,7 @@ function maybeCaptureClientAuth(hdrs) {
 // ───────────────────────── 上游转发 ─────────────────────────
 function forwardUpstream(outBody, reqHeaders, onDone) {
   return new Promise((resolve) => {
-    // 主脑锁定：任何请求最终 payload 一律发上游的 deepseek-v4.1-flash-1017，不再改投智谱（free 通道已于 v10 移除）
+    // 主脑锁定：任何请求最终 payload 一律发 fx 的 deepseek-v4.1-flash-1017，不再改投智谱（free 通道已于 v10 移除）
     const target = UPSTREAM;
     let bodyOut = outBody;
     const headers = {};
@@ -4336,12 +4377,17 @@ function forwardUpstream(outBody, reqHeaders, onDone) {
     }
     headers['content-length'] = Buffer.byteLength(outBody);
     headers['accept-encoding'] = 'identity';
-    // 鉴权透传（硬约束）：上游网关的 Key 一律取自本次真实请求的 req.headers.authorization，
+    // 鉴权透传（硬约束）：fx 网关的 Key 一律取自本次真实请求的 req.headers.authorization，
     // 绝不读 .dsh/.credentials.yaml 的死钥匙；仅当客户端完全未带 authorization 时才回落 credentials（自测兜底）
     const authPick = resolveClientAuth(reqHeaders);
     if (authPick.auth) headers.authorization = authPick.auth;
     else delete headers.authorization;
     LAST_UP_AUTH_SRC = authPick.src;
+    // 通用版：客户端未带鉴权时，回落到配置文件/环境变量提供的上游 Key（不再回落 .dsh 凭据）
+    if (!headers.authorization && typeof GENERIC_CONF !== 'undefined' && GENERIC_CONF && GENERIC_CONF.upstreamApiKey) {
+      headers.authorization = 'Bearer ' + GENERIC_CONF.upstreamApiKey;
+      LAST_UP_AUTH_SRC = 'config';
+    }
 
     // 压榨2：走 undici Agent 池（keepAliveTimeout 60s），第二个请求复用同一条 TLS 连接，省掉握手；
     // undici 不可用时回落原生 https.request（行为与旧版一致）
@@ -4356,7 +4402,7 @@ function forwardUpstream(outBody, reqHeaders, onDone) {
     }
 
     let response = null;
-    const up = https.request(target, { method: 'POST', headers }, (ur) => {
+    const up = (UPSTREAM && UPSTREAM.protocol === 'https:' ? https : http).request(target, { method: 'POST', headers }, (ur) => {
       response = ur;
       resolve({ status: ur.statusCode, headers: ur.headers, stream: ur, auth_src: LAST_UP_AUTH_SRC });
       if (onDone) onDone(ur);
@@ -4370,13 +4416,13 @@ function forwardUpstream(outBody, reqHeaders, onDone) {
 // ─────────────────── 阶段二：模型改写检索词 ───────────────────
 // 把用户原问题交给轻量模型产出 2-3 个精准检索词；任何异常（无凭据/超时/非200/空/啰嗦）一律返回 { text:null, err }，由规则提取兜底
 // 鉴权优先级：本次真实请求的 req.headers.authorization 透传 > 本机 .credentials.yaml 兜底
-const CRED_FILE = path.join(process.env.USERPROFILE || process.env.HOME || '%USERPROFILE%', '.dsh/.credentials.yaml');
+const CRED_FILE = path.join(process.env.USERPROFILE || process.env.HOME || require('os').homedir(), '.dsh', '.credentials.yaml');
 function authFromCredentialsFile() {
   try {
     const raw = fs.readFileSync(CRED_FILE, 'utf8');
-    // 按优先级逐键查找：必须先取 UPSTREAM_API_KEY（上游网关专用）。
+    // 按优先级逐键查找：必须先取 FX_API_KEY（fx 网关专用）。
     // 旧写法用单条 OR 正则 match，会按文本出现顺序命中先出现的 DEEPSEEK_API_KEY，把开口给错 key 导致上游 401。
-    for (const key of ['UPSTREAM_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY']) {
+    for (const key of ['FX_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY']) {
       let m = null;
       try {
         m = raw.match(new RegExp('^[ \\t]*' + key + '[ \\t]*:[ \\t]*[\'"]?([^\'"\\r\\n]+)[\'"]?[ \\t]*$', 'm'));
@@ -4394,8 +4440,14 @@ function resolveClientAuth(reqHeaders) {
   const h = reqHeaders || {};
   const direct = h.authorization || h.Authorization;
   if (direct && String(direct).trim()) return { auth: String(direct).trim(), src: 'client_header' };
-  const fb = authFromCredentialsFile();
-  if (fb) return { auth: fb, src: 'credentials_fallback' };
+  // 通用版：优先使用配置提供的上游 Key；默认不读取任何本地 .dsh 凭据文件
+  if (typeof GENERIC_CONF !== 'undefined' && GENERIC_CONF && GENERIC_CONF.upstreamApiKey) {
+    return { auth: 'Bearer ' + GENERIC_CONF.upstreamApiKey, src: 'config' };
+  }
+  if (process.env.ALLOW_DSH_CREDENTIALS === '1') {
+    const fb = authFromCredentialsFile();
+    if (fb) return { auth: fb, src: 'credentials_fallback' };
+  }
   return { auth: '', src: 'none' };
 }
 // 兼容旧调用点：src 语义仍为 header/credentials/none
@@ -4472,7 +4524,7 @@ function rewriteQueryLocal(text) {
   });
 }
 
-// 改写总入口：本地优先，失败/超时/未启动一律无缝降级回云端 上游网关
+// 改写总入口：本地优先，失败/超时/未启动一律无缝降级回云端 fx 网关
 function rewriteQuery(userText, model, reqHeaders) {
   return new Promise((resolve) => {
     if (!ENABLE_QUERY_REWRITE) return resolve({ text: null, err: 'rewrite_disabled', src: '' });
@@ -4668,7 +4720,7 @@ function isJunkItem(it) {
 // 背景：司法解释类条文（如《民诉法解释》第93条）在 Bing 上召回率极低，改由官方库直取条文正文。
 // 链路：list（法规检索，标题匹配，searchRange=1）-> 选定 bbbs -> hitDisplay（条文命中片段）-> 本地切片 500 字
 // 配置源：config/npc-setting.json（唯一配置入口），缺项回退环境变量 / 内置默认
-const NPC_CONFIG_PATH = path.join(BASE_DIR, 'config', 'npc-setting.json');
+const NPC_CONFIG_PATH = process.env.NPC_CONFIG_FILE ? path.resolve(process.env.NPC_CONFIG_FILE) : path.join(DATA_DIR, 'npc-setting.json');
 let NPC_CONF = {};
 try {
   const rawConf = JSON.parse(fs.readFileSync(NPC_CONFIG_PATH, 'utf8'));
@@ -4868,7 +4920,7 @@ function plainStr(v) { return String(v == null ? '' : v); }
 // 取到「法规全称+条号」的正文后落盘 JSON（key=归一名+归一条号），同一条下次直接本地返回。
 // 容量上限 1000 条，超出按写入时间淘汰最旧；TTL 默认 365 天，法条不变所以基本等于不过期。
 const NPC_DISK_CACHE_ON = String(process.env.NPC_DISK_CACHE_ON || 'true').toLowerCase() !== 'false';
-const NPC_DISK_CACHE_FILE = process.env.NPC_DISK_CACHE_FILE || path.join(BASE_DIR, 'config', 'npc-cache.json');
+const NPC_DISK_CACHE_FILE = process.env.NPC_CACHE_FILE ? path.resolve(process.env.NPC_CACHE_FILE) : path.join(DATA_DIR, 'npc-cache.json');
 const NPC_DISK_CACHE_MAX = Math.max(50, Number(process.env.NPC_DISK_CACHE_MAX || 1000));
 const NPC_DISK_CACHE_TTL_MS = Math.max(1, Number(process.env.NPC_DISK_CACHE_TTL_DAYS || 365)) * 86400000;
 const NPC_DISK_STATE = {
@@ -7897,10 +7949,124 @@ function handleDashboard(req, res, u) {
 }
 
 function startServer(noInject) {
+  // ── 通用版：多上游探活与故障回退（不写任何配置，只切换内存中的当前上游）──
+  const glog = (ev, extra) => { try { logRecord(Object.assign({ event: ev }, extra || {})); } catch (e) { } };
+  const GENERIC_ROTATE_MS = Number(process.env.UPSTREAM_HEALTH_INTERVAL_MS || 30000);
+  const GENERIC_ROTATE_MAX_FAIL = Number(process.env.UPSTREAM_MAX_FAIL || 2);
+  let GENERIC_ROTATE_IDX = 0;      // 指向 UPSTREAMS_LIB.all() 的当前下标
+  let GENERIC_ROTATE_FAILS = 0;
+  let GENERIC_ROTATE_TIMER = null;
+
+  function genericApplyUpstream(idx) {
+    const list = UPSTREAMS_LIB.all();
+    if (!list.length) return false;
+    const i = ((idx % list.length) + list.length) % list.length;
+    const u = list[i];
+    try {
+      UPSTREAM = new URL(u.chatUrl || (u.baseUrl + '/chat/completions'));
+      GENERIC_ROTATE_IDX = i;
+      glog('upstream.selected', { index: i, name: u.name, base: u.baseUrl });
+      return true;
+    } catch (e) {
+      glog('upstream.select_error', { index: i, error: e && e.message });
+      return false;
+    }
+  }
+
+  function genericProbeCurrent() {
+    const list = UPSTREAMS_LIB.all();
+    if (list.length <= 1) return;
+    const cur = list[GENERIC_ROTATE_IDX];
+    if (!cur) return;
+    const lib = String(cur.baseUrl).startsWith('https:') ? https : http;
+    let done = false;
+    const fail = (why) => {
+      if (done) return; done = true;
+      GENERIC_ROTATE_FAILS += 1;
+      if (GENERIC_ROTATE_FAILS < GENERIC_ROTATE_MAX_FAIL) return;
+      GENERIC_ROTATE_FAILS = 0;
+      const next = GENERIC_ROTATE_IDX + 1;
+      glog('upstream.failover', { from: cur.name, error: why, to_index: next });
+      genericApplyUpstream(next);
+    };
+    try {
+      const req2 = lib.request(new URL(String(cur.baseUrl).replace(/\/+$/, '') + '/models'), {
+        method: 'GET',
+        headers: cur.apiKey ? { authorization: 'Bearer ' + cur.apiKey } : {},
+        timeout: 6000,
+      }, (r2) => {
+        r2.resume();
+        done = true;
+        GENERIC_ROTATE_FAILS = 0;
+        if (r2.statusCode >= 500) { GENERIC_ROTATE_FAILS = GENERIC_ROTATE_MAX_FAIL; fail('http_' + r2.statusCode); }
+      });
+      req2.on('timeout', () => { req2.destroy(new Error('probe timeout')); fail('timeout'); });
+      req2.on('error', (e) => fail(e && e.message));
+      req2.end();
+    } catch (e) { fail(e && e.message); }
+  }
+
+  function genericStartRotation() {
+    genericApplyUpstream(0);
+    if (GENERIC_ROTATE_TIMER || UPSTREAMS_LIB.count() <= 1) return;
+    GENERIC_ROTATE_TIMER = setInterval(genericProbeCurrent, Math.max(5000, GENERIC_ROTATE_MS));
+    if (GENERIC_ROTATE_TIMER.unref) GENERIC_ROTATE_TIMER.unref();
+  }
+  setTimeout(genericStartRotation, 1500);
+
   const server = http.createServer((req, res) => {
     maybeCaptureClientAuth(req.headers);
     const u = new URL(req.url || '/', `http://${HOST}:${PORT}`);
-    if (u.pathname === '/health') {
+    // ── 通用版：结构化健康检查 GET /health（JSON），旧文本详情移到 /health/detail ──
+    if (u.pathname === '/health' || u.pathname === '/healthz') {
+      const safeCall = (fn, dflt) => { try { return fn(); } catch (e) { return dflt; } };
+      safeCall(() => npcDiskLoad(), null);
+      const payload = {
+        status: (GENERIC_CONF.errors && GENERIC_CONF.errors.length) ? 'error' : 'ok',
+        uptime: Math.round((Date.now() - GENERIC_CONF.startedAt) / 1000),
+        version: GENERIC_CONF.version,
+        upstreams: UPSTREAMS_LIB.summary(),
+        cache: {
+          answer: safeCall(() => ({
+            on: ANSWER_CACHE_ON, size: ANSWER_CACHE.size, max: ANSWER_CACHE_MAX,
+            hits: ANSWER_CACHE.hits || 0, stores: ANSWER_CACHE.stores || 0,
+          }), {}),
+          npcDisk: safeCall(() => NPC_DISK_STATE, {}),
+          search: safeCall(() => ADAPTERS_LIB.diagnostics(), {}),
+        },
+        strategy: {
+          mode: GENERIC_ACTIVE_STRATEGY.name,
+          toolMode: GENERIC_ACTIVE_STRATEGY.toolMode,
+          maxRounds: GENERIC_ACTIVE_STRATEGY.maxRounds,
+          maxTools: GENERIC_ACTIVE_STRATEGY.maxTools,
+          allowedTools: GENERIC_ACTIVE_STRATEGY.allowedTools,
+        },
+        config: {
+          port: GENERIC_CONF.port,
+          dataDir: GENERIC_CONF.dataDir,
+          logDir: GENERIC_CONF.logDir,
+          envFile: GENERIC_ENV.info().envFile,
+          configFile: GENERIC_ENV.info().configFile,
+          warnings: GENERIC_CONF.warnings || [],
+        },
+      };
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify(payload));
+    }
+    // ── 通用版：多上游模型聚合探测 GET /v1/models（只读，不写任何配置）──
+    if (u.pathname === '/v1/models' || u.pathname === '/models') {
+      UPSTREAMS_LIB.listModels(Number(process.env.MODELS_PROBE_TIMEOUT_MS) || 6000)
+        .then((agg) => {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(JSON.stringify(agg));
+        })
+        .catch((e) => {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(JSON.stringify({ object: 'list', data: [], sources: [], degraded: true, error: String((e && e.message) || e) }));
+        });
+      return;
+    }
+    if (u.pathname === '/health/detail') {
       const detail = [];
       detail.push('ok');
       detail.push('pool=' + (POOL ? 'undici' + (POOL.version ? '@' + POOL.version : '') + ' keepAlive=' + KEEPALIVE_TIMEOUT_MS + 'ms' : 'native'));
@@ -8587,7 +8753,7 @@ async function doctorMain() {
     failed: failed.map((c) => c.check),
     warned: warned.map((c) => c.check),
     elapsed_ms: Date.now() - t0,
-    hint: '回退上游直连：把 DSH baseURL 改回 https://api.example-upstream.com/v1 并停用 8799 代理（详见 README-回退上游直连.md）',
+    hint: '回退 fx 直连：把 DSH baseURL 改回 https://maas.qianwenaiapi.com/v1 并停用 8799 代理（详见 README-回退fx直连.md）',
     checks,
   };
   console.log(JSON.stringify(out, null, 2));

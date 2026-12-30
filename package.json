@@ -1,27 +1,25 @@
 {
-  "name": "dsh-law-search-proxy",
-  "version": "3.0.0",
-  "description": "Tool-gating reverse proxy for legal information retrieval: separates fast no-tool search from tool-enabled document tasks, with official statute lookup and log redaction.",
-  "main": "src/dsh-search-proxy.js",
-  "license": "MIT",
+  "name": "dsh-search-proxy-generic",
+  "version": "1.0.0-generic",
   "private": false,
-  "keywords": [
-    "llm",
-    "proxy",
-    "rag",
-    "legal-retrieval",
-    "tool-gating",
-    "openai-compatible"
-  ],
+  "description": "Generic, MIT-licensed search-injection proxy for OpenAI-compatible chat clients: tool gating strategies, multi-upstream failover, pluggable retrieval adapters, LGPL-free single-file server.",
+  "main": "dsh-search-proxy.js",
   "scripts": {
-    "start": "node src/dsh-search-proxy.js",
-    "doctor": "node src/dsh-search-proxy.js --doctor",
-    "test:upstream": "node scripts/test-upstream-auth.js"
+    "start": "node dsh-search-proxy.js",
+    "check": "node --check dsh-search-proxy.js && node --check lib/env.js && node --check lib/strategies.js && node --check lib/upstreams.js && node --check lib/adapters.js",
+    "smoke": "node scripts/smoke-test.js",
+    "scan:secrets": "node scripts/scan-secrets.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18.0.0"
   },
-  "dependencies": {
-    "undici": "^7.30.5"
-  }
+  "keywords": [
+    "openai-compatible",
+    "reverse-proxy",
+    "tool-gating",
+    "retrieval",
+    "llm",
+    "rag"
+  ],
+  "license": "MIT"
 }

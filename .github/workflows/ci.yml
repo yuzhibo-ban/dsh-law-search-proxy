@@ -1,31 +1,76 @@
-name: CI
+name: generic-ci
 
 on:
   push:
+    branches: [ generic-v1 ]
   pull_request:
+    branches: [ generic-v1, main ]
+  workflow_dispatch:
 
 jobs:
-  check:
+  syntax-and-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [ '18', '20', '22' ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Syntax check (node --check)
+        run: npm run check
+
+      - name: Smoke test (self-contained, no external network)
+        run: npm run smoke
+
+  secret-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: 语法校验
+          node-version: '22'
+
+      - name: Scan for committed secrets and personal paths
+        run: npm run scan:secrets
+
+      - name: Ensure runtime artifacts are not tracked
         run: |
-          node --check src/dsh-search-proxy.js
-          node --check scripts/test-upstream-auth.js
-          node -e "['package.json','config/proxy-settings.example.json','config/npc-setting.example.json','config/job-intel.example.json'].forEach(f=>JSON.parse(require('fs').readFileSync(f)))"
-      - name: 敏感信息扫描
-        run: |
-          set +e
-          grep -rInE '(sk-[A-Za-z0-9]{20,}|[0-9a-f]{32}\.[A-Za-z0-9]{10,}|C:\\\\Users\\\\)' \
-            --include='*.js' --include='*.json' --include='*.yml' --include='*.md' \
-            --include='*.ps1' --include='*.vbs' .
-          rc=$?
-          if [ $rc -eq 0 ]; then
-            echo "::error::检测到疑似凭据或个人路径，请脱敏后重提"
+          set -e
+          for p in .env .credentials.yaml job-intel.json npc-cache.json; do
+            if git ls-files --error-unmatch "$p" >/dev/null 2>&1; then
+              echo "::error file=$p::敏感文件被提交入库：$p"
+              exit 1
+            fi
+          done
+          if git ls-files | grep -E '^(logs|data)/' ; then
+            echo "::error::logs/ 或 data/ 被提交入库"
             exit 1
           fi
-          echo "OK: 未发现疑似敏感信息"
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t dsh-search-proxy:ci .
+
+      - name: Container health check
+        run: |
+          set -e
+          docker run -d --name dsh-ci -p 18080:8080 \
+            -e PORT=8080 -e HOST=0.0.0.0 \
+            -e UPSTREAM_BASE_URL=http://127.0.0.1:11434/v1 \
+            dsh-search-proxy:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health > /tmp/health.json; then break; fi
+            sleep 1
+          done
+          cat /tmp/health.json
+          grep -q '"status"' /tmp/health.json
+          docker rm -f dsh-ci

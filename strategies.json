@@ -1,0 +1,37 @@
+{
+  "lean": {
+    "name": "lean",
+    "toolMode": "strip",
+    "allowedTools": [],
+    "deniedTools": [],
+    "maxRounds": 0,
+    "maxTools": 0,
+    "keywordGate": false,
+    "persona": "【最高指令】你没有任何外部工具，禁止调用任何工具，所有的信息完全依赖当前提供的参考资料。"
+  },
+  "docs": {
+    "name": "docs",
+    "toolMode": "whitelist",
+    "allowedTools": [
+      "run_python",
+      "tool-fs",
+      "tool-pwsh",
+      "load_workspace_dependencies"
+    ],
+    "deniedTools": [],
+    "maxRounds": 20,
+    "maxTools": 40,
+    "keywordGate": false,
+    "persona": ""
+  },
+  "passthrough": {
+    "name": "passthrough",
+    "toolMode": "passthrough",
+    "allowedTools": [],
+    "deniedTools": [],
+    "maxRounds": 60,
+    "maxTools": 128,
+    "keywordGate": false,
+    "persona": ""
+  }
+}
