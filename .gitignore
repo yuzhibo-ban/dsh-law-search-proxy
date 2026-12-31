@@ -6,6 +6,8 @@ pnpm-lock.yaml
 # ── 运行时数据与日志（严禁入库）────────────────────────────────
 data/
 logs/
+.verify-data/
+.verify-logs/
 *.log
 *.jsonl
 npc-cache.json
@@ -16,6 +18,8 @@ npc-setting.json
 .env
 .env.*
 !.env.example
+!.env.minimal
+!.env.full
 .credentials.yaml
 credentials.yaml
 *.pem

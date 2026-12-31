@@ -1,13 +1,19 @@
 # DSH Search Proxy · Generic Edition
 
-> **⚠️ 分支说明（先读这一段）**
+> **先读这一段：这个仓库有两个分支，用法完全不同**
 >
 > | 分支 / 产物 | 定位 | 建议 |
 > | --- | --- | --- |
-> | `main` | **个人生产定制版**：作者本机 DSH 桌面端在用，含本地路径假设、个人预设、私有法条库地址 | ❌ 不推荐直接复用 |
-> | `generic-v1` / Releases（`v1.0.0-generic`） | **通用版**：零硬编码、全配置外置、按 `.env.example` 填完即可运行 | ✅ 推荐使用 |
+> | **`generic-v1`**（本分支，最新 `v1.0.1-generic`） | **通用版**：零硬编码、全配置外置，未配置上游时只连本机 Ollama，绝不隐式转发到任何第三方网关 | ✅ 想用就用这个 |
+> | `main` | **个人生产定制版**：作者本机在用，含本地路径假设与个人预设 | ❌ 不推荐直接复用 |
 >
-> 两条分支的代码完全隔离，互不影响。通用版功能只在这里维护。
+> 两条分支代码完全隔离，互不影响。**本 README 只描述 `generic-v1`**。
+>
+> **仓库默认分支目前仍是 `main`**，所以打开仓库首页看到的是定制版说明。若希望首页直接展示通用版，请仓库所有者执行一次（网页操作，无需命令行）：
+>
+> `Settings` → `Branches` → `Default branch` → 选择 `generic-v1` → `Update`。
+>
+> 在此之前，请先用 `git clone -b generic-v1 ...` 或直接访问 `.../tree/generic-v1` 进入通用版。
 
 一个夹在「聊天客户端」与「OpenAI 兼容模型服务」之间的**可编程反向代理**。它在请求转发链路上做三件事：
 
@@ -19,19 +25,83 @@
 
 ---
 
-## Quick Start（5 分钟跑起来）
+## Quick Start
+
+按你愿意投入的时间选一条路径。三条路径都会保留全部能力，没有"简化版"。
+
+### 30 秒 · 先跑起来看一眼（零配置）
+
+本项目**零第三方运行时依赖**，不需要 `npm install`。
 
 ```bash
 git clone -b generic-v1 https://github.com/yuzhibo-ban/dsh-law-search-proxy.git
 cd dsh-law-search-proxy
-
-cp .env.example .env      # 修改 PORT / UPSTREAM_BASE_URL / UPSTREAM_API_KEY
-node dsh-search-proxy.js  # 或 npm start
-
-curl http://127.0.0.1:8080/health
+node dsh-search-proxy.js
 ```
 
-把客户端的 Base URL 指向 `http://127.0.0.1:8080/v1` 即可。代理对外暴露与 OpenAI 一致的：
+启动横幅会明确告诉你它到底把请求发给谁：
+
+```text
+[proxy] listening http://127.0.0.1:8080/v1  ->  http://127.0.0.1:11434 (default-local)
+[proxy] WARN 未配置 UPSTREAM_BASE_URL / UPSTREAM_API_KEY：当前使用本地默认上游 http://127.0.0.1:11434
+              （Ollama 默认端口）。如需接入自建/云商上游，请设置 UPSTREAM_BASE_URL，或运行 npm run setup
+```
+
+**零配置时不会转发到任何第三方网关**——目标就是本机 Ollama。没装 Ollama 也能启动、能看 `/health`、能开 `/dashboard`，只是 `/v1/chat/completions` 会明确报错而不是偷偷换地方：
+
+```json
+{"error":{"message":"proxy: upstream unreachable (127.0.0.1:11434, ECONNREFUSED)",
+          "type":"upstream_unreachable","upstream":"127.0.0.1:11434","reason":"ECONNREFUSED",
+          "defaultLocal":true,"hint":"当前未配置上游，使用的是本地默认地址 http://127.0.0.1:11434。请设置 UPSTREAM_BASE_URL 与 UPSTREAM_API_KEY，或先启动本地 Ollama。"}}
+```
+
+### 5 分钟 · 接上你自己的模型（推荐）
+
+```bash
+npm run setup      # 交互式生成 .env：端口 / 上游 / Key / 模型 / Ollama / 法条库 / Docs 策略，高级项可一路回车
+npm start          # 或 Windows 双击 start.bat，macOS/Linux 执行 bash start.sh
+npm run verify     # 自检 /health + /v1/models + 一次最小 chat，输出 PASS/FAIL（可用 --mock 免上游）
+```
+
+不想交互就用模板，二选一：
+
+| 模板 | 适用 | 你要改什么 |
+| --- | --- | --- |
+| `.env.minimal` | 只想跑通 | 6 行，填 `UPSTREAM_BASE_URL` / `UPSTREAM_API_KEY` / `UPSTREAM_MODEL` |
+| `.env.full` | 想精细调优 | 全量注释版，含多上游、检索、日志、熔断参数 |
+
+### 30 分钟 · 接客户端 + 容器化
+
+先确认代理活着，再调一次真实对话：
+
+```bash
+curl http://127.0.0.1:8080/health
+
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"model":"YOUR_MODEL_NAME","messages":[{"role":"user","content":"你好，介绍一下你自己"}],"stream":false}'
+```
+
+`Authorization` 可以填任意占位值——代理优先透传客户端自带的 Key，只有客户端没带时才回落到 `.env` 里的 `UPSTREAM_API_KEY`。
+
+各客户端的填法可以让脚本直接打印：
+
+```bash
+node scripts/client-config.js                        # 全部客户端
+node scripts/client-config.js --client=cherry-studio # 单个
+```
+
+| 客户端 | 位置 | Base URL / API 地址 | 密钥 | 模型 |
+| --- | --- | --- | --- | --- |
+| Cherry Studio | 设置 → 模型服务 → 添加（类型选 OpenAI） | `http://127.0.0.1:8080/v1` | 任意占位 | 点「管理」手动添加模型 ID |
+| Chatbox | 设置 → 模型 → 添加自定义模型（OpenAI 兼容） | `http://127.0.0.1:8080/v1` | 任意占位 | 上游真实模型名 |
+| Open WebUI | 设置 → 连接 → OpenAI API | `http://127.0.0.1:8080/v1` | 任意占位 | 上游真实模型名 |
+| DSH 类客户端 | 设置 → 自定义模型 / 代理 | `http://127.0.0.1:8080/v1` | 任意占位 | 上游真实模型名 |
+
+容器化部署见下方[部署](#部署)。
+
+代理对外暴露与 OpenAI 一致的：
 
 | 接口 | 说明 |
 | --- | --- |
@@ -41,7 +111,17 @@ curl http://127.0.0.1:8080/health
 | `GET /health/detail` | 原文本版诊断详情（兼容旧脚本） |
 | `GET /dashboard` | 内置只读仪表盘 |
 
-**最小可启动条件**：什么都不配，默认监听 `127.0.0.1:8080`、上游兜底为本地 `http://127.0.0.1:11434/v1`（Ollama 默认端口），零密钥可起。
+**最小可启动条件**：什么都不配即可启动——默认监听 `127.0.0.1:8080`，上游兜底为本地 `http://127.0.0.1:11434/v1`（Ollama 默认端口），零密钥可起。
+
+关于"兜底上游"这件事，三处口径完全一致，可自行核对：
+
+| 位置 | 零配置时的表现 |
+| --- | --- |
+| `.env.example` / `.env.minimal` | `UPSTREAM_BASE_URL=` 留空，注释写明"留空 = 本地 Ollama" |
+| `GET /health` | `upstream.defaultLocal: true`、`upstream.configured: false`，附 `hint` 说明如何接入真实上游 |
+| `POST /v1/chat/completions` | 502 且 `error.type = "upstream_unreachable"`，带 `upstream` 名与 `reason`（如 `ECONNREFUSED`） |
+
+代码里不存在任何作者私有网关的硬编码兜底。
 
 ---
 
@@ -175,13 +255,50 @@ npm start                # 等价
 
 ### Docker
 
+**方式 A：compose（推荐）**
+
 ```bash
 cp .env.example .env
 docker compose up -d --build
 curl http://127.0.0.1:8080/health
 ```
 
-`docker-compose.yml` 默认把宿主端口绑定在 `127.0.0.1`，不暴露到公网；数据与日志分别挂载 `./data`、`./logs`。
+`docker-compose.yml` 的宿主端口通过 `${PORT:-8080}` 读取，改 `.env` 的 `PORT` 即可同时改容器内外端口；默认只绑定 `127.0.0.1`，不暴露到公网。
+
+**方式 B：两行命令**
+
+```bash
+docker build -t dsh-search-proxy:generic .
+
+docker run -d --name dsh-search-proxy \
+  -p 127.0.0.1:${PORT:-8080}:${PORT:-8080} \
+  -e PORT=${PORT:-8080} \
+  -e HOST=0.0.0.0 \
+  -e UPSTREAM_BASE_URL=https://api.example.com/v1 \
+  -e UPSTREAM_API_KEY=YOUR_API_KEY \
+  -e UPSTREAM_MODEL=YOUR_MODEL_NAME \
+  -e TOOL_MODE=docs \
+  -v "$PWD/data:/app/data" \
+  -v "$PWD/logs:/app/logs" \
+  dsh-search-proxy:generic
+
+docker logs -f dsh-search-proxy
+```
+
+**数据目录权限（重要）**：镜像以非 root 的 `node` 用户（uid/gid `1000`）运行。挂载宿主目录前先建好并授权，否则会因无写权限导致日志/缓存写入失败：
+
+```bash
+mkdir -p data logs
+sudo chown -R 1000:1000 data logs     # Linux 宿主机
+# macOS / Windows Docker Desktop 的 bind mount 通常无需此步
+```
+
+**容器内访问宿主机上的 Ollama / 本机上游**：容器里的 `127.0.0.1` 指向容器自身，需改用 `host.docker.internal`：
+
+```bash
+-e UPSTREAM_BASE_URL=http://host.docker.internal:11434/v1
+# Linux 还需：--add-host=host.docker.internal:host-gateway
+```
 
 ### systemd
 
@@ -203,6 +320,10 @@ journalctl -u dsh-search-proxy -f
 
 **Q2. `/health` 返回 200 但 `upstreams[].ok=0`、`lastErr` 有值？**
 代理自身是健康的，问题在上游连通性：检查 `UPSTREAM_BASE_URL` 是否可达、`UPSTREAM_API_KEY` 是否有效、容器内是否需把 `127.0.0.1` 换成宿主地址（`host.docker.internal`）。
+
+补充两点便于定位：
+- `upstreams[].ok / fail / lastOkAt / lastErr` 由**主链路真实转发结果**累加，只要发生过请求就会变化（不是恒为 0 的装饰字段）；
+- 上游不可达时返回的 502 会带上游名与原因，例如 `proxy: upstream unreachable (api.example.com, ENOTFOUND)`，对应 `error.type = "upstream_unreachable"`；若 `defaultLocal: true`，说明你当前根本没配上游，走的是本机 Ollama 兜底。
 
 **Q3. `/v1/models` 返回 `{"data":[],"degraded":true}`？**
 上游未实现 `/models` 或探测失败。属正常降级：把 `UPSTREAM_MODEL` 显式写上即可，`/v1/chat/completions` 不受影响。
@@ -239,27 +360,38 @@ journalctl -u dsh-search-proxy -f
 ├── lib/
 │   ├── env.js                   # 配置装载：环境变量 > .env > config.json > 默认值 + 启动校验
 │   ├── strategies.js            # 策略装载与应用（strip / whitelist / passthrough）
-│   ├── upstreams.js             # 多上游池：权重选择、探活、失败回退、400 降级重试
+│   ├── upstreams.js             # 多上游池：权重选择、探活、失败回退、400 降级重试、健康统计
 │   └── adapters.js              # 检索适配器：generic-web / statute / 自定义
 ├── strategies.json              # 内置 lean / docs / passthrough 策略
 ├── config.example.json          # config.json 示例
 ├── .env.example                 # 环境变量示例（全部可留空）
+├── .env.minimal                 # 6 行极简模板（跑通优先）
+├── .env.full                    # 全量注释模板（调优用）
+├── start.bat / start.ps1        # Windows 启动器（检查 .env → 提示 setup → 启动并打印地址）
+├── start.sh                     # macOS / Linux 启动器
 ├── deploy/systemd/              # systemd 单元示例
 ├── scripts/
+│   ├── setup.js                 # 交互式生成 / 更新 .env
+│   ├── verify.js                # 自检：/health + /v1/models + 最小 chat（--mock 可免上游）
+│   ├── client-config.js         # 打印 Cherry Studio / Chatbox / Open WebUI / DSH 的占位配置
 │   ├── smoke-test.js            # 冒烟测试（20 项断言，无外网依赖）
 │   └── scan-secrets.js          # 提交前敏感信息扫描
 ├── docs/generic-architecture.md # 架构与请求生命周期
 ├── Dockerfile / docker-compose.yml
-└── .github/workflows/ci.yml     # 语法检查 + 冒烟测试 + 密钥扫描
+└── .github/workflows/ci.yml     # 语法检查 + 冒烟测试 + 密钥扫描 + 容器构建
 ```
 
 ## 测试
 
 ```bash
-npm run check          # 全部模块 node --check
+npm run check          # 全部模块 node --check（含 scripts/）
 npm run smoke          # 20 项冒烟断言（启动本地假上游，不访问外网）
+npm run verify         # 对已运行的实例自检 /health + /v1/models + 一次最小 chat，输出 PASS/FAIL
+npm run verify:mock    # 无需真实上游：自动拉起 mock 上游 + 临时实例（18799）跑全链路
 npm run scan:secrets   # 敏感信息扫描
 ```
+
+`verify` 只打印占位/脱敏信息，不会把真实 Key 输出到终端或日志。
 
 ## License
 
@@ -267,6 +399,23 @@ MIT，见 [LICENSE](LICENSE)。
 
 ---
 
+## 设计取舍与独创点
+
+这几处不是"配置项堆砌"，而是踩过坑之后固化的行为，改配置就能关掉，但默认值得留着：
+
+| 机制 | 解决什么问题 | 怎么关 / 怎么调 |
+| --- | --- | --- |
+| **Lean / Docs 双模分流** | 闲聊类请求不该背着一堆工具描述烧 token，也不该被模型拿去乱调工具 | `TOOL_MODE=lean` 全剥离、`docs` 白名单放行、`passthrough` 全放行 |
+| **轮次 / 工具数熔断** | 模型在"查不到→再查"里无限循环，一次对话打几十个工具调用 | `MAX_ROUNDS` / `MAX_TOOLS`，到顶注入"直接给结论"指令 |
+| **法条切片 + 标题一致性校验** | 检索到同名但不同条文的页面，拼进上下文后一本正经地引用错法条 | `SLICE_TITLE_CHECK=1`、`SLICE_MAX_CHARS` |
+| **低置信度拒收 + 防幻觉指令** | 检索没命中时模型自由发挥 | `REJECT_LOW_CONFIDENCE`、`GUARD_DIRECTIVE_ON` |
+| **查询指令词剥离** | 用户说"帮我查一下刑法第二百条"，整句拿去搜会命中"用""帮"这类噪声页 | `cleanQuery` 内置，无需配置 |
+| **日志脱敏白名单** | 抓包日志把图片 Base64、长 URL、Key 全写进磁盘 | 内置，`LOG_LEVEL` 控制详略 |
+| **多上游权重 + 失败回退 + 400 降级重试** | 单一上游挂掉即全站不可用；某些上游对 `tools` 字段直接 400 | `UPSTREAMS` + `UPSTREAM_MAX_FAIL`；400 自动重试一次简化请求 |
+| **内置 doctor / `/health/detail`** | 出问题只能靠猜 | `node dsh-search-proxy.js --doctor` |
+
+---
+
 ### 与个人版的关系
 
-`main` 分支是作者本机生产使用的定制版，包含私有法条库地址、个人预设与本地路径假设，仅作留档，**不建议直接复用**。通用版（`generic-v1` 分支 / `v1.0.0-generic` Release）去掉了全部个人依赖，任何具备 OpenAI 兼容上游的人都能按 `.env.example` 跑起来。两条分支独立演化，本 README 只描述通用版。
+`main` 分支是作者本机生产使用的定制版，包含本地路径假设与个人预设，仅作留档，**不建议直接复用**。通用版（`generic-v1` 分支 / 最新 `v1.0.1-generic`）去掉了全部个人依赖，任何具备 OpenAI 兼容上游的人都能按 `.env.minimal` 或 `npm run setup` 跑起来。两条分支独立演化，本 README 只描述通用版。

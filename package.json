@@ -1,12 +1,16 @@
 {
   "name": "dsh-search-proxy-generic",
-  "version": "1.0.0-generic",
+  "version": "1.0.1-generic",
   "private": false,
   "description": "Generic, MIT-licensed search-injection proxy for OpenAI-compatible chat clients: tool gating strategies, multi-upstream failover, pluggable retrieval adapters, LGPL-free single-file server.",
   "main": "dsh-search-proxy.js",
   "scripts": {
     "start": "node dsh-search-proxy.js",
-    "check": "node --check dsh-search-proxy.js && node --check lib/env.js && node --check lib/strategies.js && node --check lib/upstreams.js && node --check lib/adapters.js",
+    "setup": "node scripts/setup.js",
+    "verify": "node scripts/verify.js",
+    "verify:mock": "node scripts/verify.js --mock",
+    "client-config": "node scripts/client-config.js",
+    "check": "node --check dsh-search-proxy.js && node --check lib/env.js && node --check lib/strategies.js && node --check lib/upstreams.js && node --check lib/adapters.js && node --check scripts/setup.js && node --check scripts/verify.js && node --check scripts/client-config.js",
     "smoke": "node scripts/smoke-test.js",
     "scan:secrets": "node scripts/scan-secrets.js"
   },

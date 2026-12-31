@@ -11,7 +11,7 @@
  *   node dsh-search-proxy.js --selftest "查询词"   只跑搜索+注入构建，不监听端口
  *   node dsh-search-proxy.js --no-inject     启动但不注入（对照组）
  *   外置配置：config/proxy-settings.json（PROXY_PORT / UPSTREAM_BASE / ZHIPU_API_KEY / DATA_DIR / LOG_LEVEL）
- *   回退 fx 直连：见 README-回退fx直连.md
+ *   上游直连 / 不可达排错：见 README「排错 FAQ」Q2 与「部署」章节
  */
 'use strict';
 
@@ -63,9 +63,15 @@ const PORT = GENERIC_CONF.port;
 const HOST = GENERIC_CONF.host;   // 通用版：默认 127.0.0.1，容器内用 HOST=0.0.0.0
 // UPSTREAM_BASE 支持 base 形式（https://host/.../v1），自动补 /chat/completions；UPSTREAM_URL 为完整 URL 兼容名
 const UPSTREAM_BASE_RAW = cfgValue('UPSTREAM_BASE', 'upstreamBase', '');
+// 零配置兜底：本地 OpenAI 兼容服务（Ollama 默认端口 11434），与 lib/env.js 的兜底保持一致。
+// 通用版绝不内置任何作者私有网关；未配置上游时只会指向本机，连接失败会返回明确报错而不是静默外发。
+const UPSTREAM_DEFAULT_URL = 'http://127.0.0.1:11434/v1/chat/completions';
+const UPSTREAM_URL_CFG = cfgValue('UPSTREAM_URL', 'upstreamUrl', '');
 const UPSTREAM_RAW = UPSTREAM_BASE_RAW
   ? (/\/chat\/completions\/?$/i.test(UPSTREAM_BASE_RAW) ? UPSTREAM_BASE_RAW : UPSTREAM_BASE_RAW.replace(/\/+$/, '') + '/chat/completions')
-  : cfgValue('UPSTREAM_URL', 'upstreamUrl', 'https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions');
+  : (UPSTREAM_URL_CFG || UPSTREAM_DEFAULT_URL);
+// true 表示用户未配置任何上游，本次运行用的是本地兜底地址（/health 与横幅据此提示）
+const UPSTREAM_FROM_DEFAULT = !UPSTREAM_BASE_RAW && !UPSTREAM_URL_CFG;
 let UPSTREAM = new URL(UPSTREAM_RAW);
 const MAX_RESULTS = 5;
 // 注入落点：tail=末尾追加（append-only，保全部历史前缀缓存）；real_user=旧策略（拼最后一条真实提问）
@@ -1002,10 +1008,21 @@ function filterAuthoritative(items) {
 function cleanQuery(raw) {
   let q = String(raw || '').trim();
   q = q.replace(/[\s\r\n]+/g, ' ');
-  q = q.replace(/^(?:请问一下|请问|我想知道|我想问一下|我想问|想问一下|想问|麻烦问一下|麻烦|劳驾|帮个忙)?\s*/, '');
-  q = q.replace(/^(?:请你|请|你)?\s*(?:帮我|帮忙|给我|替我)?\s*(?:查一下|查询一下|查查|查询|查一查|查|搜一下|搜索一下|搜搜|搜索|搜|找一下|找找|找|看一下|看看|了解一下|了解下|告诉我)?\s*[，,、:：]?\s*/, '');
+  // 1) 礼貌前缀
+  q = q.replace(/^(?:请问一下|请问|我想知道|我想问一下|我想问|想问一下|想问|麻烦问一下|麻烦|劳驾|帮个忙|请教一下|请教)\s*/, '');
+  // 2) 人称/祈使前缀
+  q = q.replace(/^(?:请你|请|你)?\s*(?:帮我|帮忙|给我|替我|为我|可以帮我|能帮我|麻烦帮我)?\s*/, '');
+  // 3) 工具/手段前缀（“请用/使用/借助/基于/通过”等）——避免残留单字“用”被当作检索词而命中字典页。
+  //    注意：不裸剥单字“用”，否则“用益物权/用人单位/用工”等法律术语会被切坏。
+  q = q.replace(/^(?:用一下|用一用|用它来|用它|用这个|用这份|用该|用上述|用以下|以上|使用|利用|借助|基于|通过)\s*/, '');
+  q = q.replace(/^用\s+/, '');
+  // 4) 检索/分析类指令动词
+  q = q.replace(/^(?:查一下|查询一下|查查|查询|查一查|查|搜一下|搜索一下|搜搜|搜索|搜|找一下|找找|找|看一下|看看|了解一下|了解下|告诉我|说一下|说说|讲讲|介绍一下|介绍|解释一下|解释|说明一下|说明|分析一下|分析|对比一下|对比|比较一下|比较|总结一下|总结|概括|列举一下|列举|列出|举例说明|举例|计算一下|计算|算一下|算算|算|求一下|推导|证明|推荐一下|推荐)\s*[，,、:：]?\s*/, '');
   q = q.replace(/[？?。！!…\s]+$/g, '');
-  return q.trim();
+  const out = q.trim();
+  // 5) 兜底：剥完为空或只剩单字（如仅剩“用/查”）时回落原文，避免拿单字去检索
+  if (!out || (out.length <= 1 && String(raw || '').trim().length > 1)) return String(raw || '').trim().replace(/[？?。！!…\s]+$/g, '');
+  return out;
 }
 
 // 规则级简称展开（词典映射，非模型改写）：Bing 对生僻缩写会整体降级为首字词典页
@@ -4395,19 +4412,30 @@ function forwardUpstream(outBody, reqHeaders, onDone) {
     if (pooled && typeof pooled.then === 'function') {
       pooled.then((ur) => {
         const stream = (ur && ur.body) || null;
-        resolve({ status: (ur && ur.statusCode) || 0, headers: headerToObject(ur && ur.headers), stream, pooled: 1, auth_src: LAST_UP_AUTH_SRC });
+        const st = (ur && ur.statusCode) || 0;
+        // 健康度埋点：主链路转发结果也计入 /health.upstreams，避免恒为 0
+        try { UPSTREAMS_LIB.report(target.origin, st > 0 && st < 400, st >= 400 ? ('http_' + st) : ''); } catch { }
+        resolve({ status: st, headers: headerToObject(ur && ur.headers), stream, pooled: 1, auth_src: LAST_UP_AUTH_SRC });
         if (onDone && stream) onDone(stream);
-      }).catch((e) => { resolve({ status: 0, headers: {}, stream: null, error: e, pooled: 1, auth_src: LAST_UP_AUTH_SRC }); });
+      }).catch((e) => {
+        try { UPSTREAMS_LIB.report(target.origin, false, (e && (e.code || e.message)) || e); } catch { }
+        resolve({ status: 0, headers: {}, stream: null, error: e, pooled: 1, auth_src: LAST_UP_AUTH_SRC });
+      });
       return;
     }
 
     let response = null;
     const up = (UPSTREAM && UPSTREAM.protocol === 'https:' ? https : http).request(target, { method: 'POST', headers }, (ur) => {
       response = ur;
+      // 健康度埋点：原生请求路径同样计入
+      try { UPSTREAMS_LIB.report(target.origin, ur.statusCode > 0 && ur.statusCode < 400, ur.statusCode >= 400 ? ('http_' + ur.statusCode) : ''); } catch { }
       resolve({ status: ur.statusCode, headers: ur.headers, stream: ur, auth_src: LAST_UP_AUTH_SRC });
       if (onDone) onDone(ur);
     });
-    up.on('error', (e) => { resolve({ status: 0, headers: {}, stream: null, error: e }); });
+    up.on('error', (e) => {
+      try { UPSTREAMS_LIB.report(target.origin, false, (e && (e.code || e.message)) || e); } catch { }
+      resolve({ status: 0, headers: {}, stream: null, error: e });
+    });
     up.setTimeout(180000, () => { up.destroy(new Error('upstream timeout')); });
     up.end(bodyOut);
   });
@@ -7428,19 +7456,35 @@ async function handleChat(req, res, rawText, noInject) {
   rec.client_auth_fp = authFingerprint(req.headers) || LAST_CLIENT_AUTH_FP;
 
   if (!fwd.stream) {
+    // 502 带上游主机名与底层原因（如 ENOTFOUND / ECONNREFUSED），便于使用者自证是配置还是网络问题
+    const upName = String(UPSTREAM.host || UPSTREAM.origin || 'upstream');
+    const upReason = String((fwd && fwd.error && (fwd.error.code || fwd.error.message)) || (fwd && fwd.error) || 'no_stream').slice(0, 120);
+    const upDetail = '(' + upName + ', ' + upReason + ')';
     rec.status = 502;
-    rec.upstream_error = String((fwd && fwd.error && (fwd.error.message || fwd.error.code)) || (fwd && fwd.error) || 'no_stream').slice(0, 160);
+    rec.upstream_error = upReason.slice(0, 160);
     rec.upstream_status = (fwd && fwd.status) || 0;
     rec.upstream_pooled = (fwd && fwd.pooled) || 0;
+    rec.upstream_default_local = UPSTREAM_FROM_DEFAULT ? 1 : 0;
     rec.duration_ms = Date.now() - t0;
     logRecord(rec);
     if (earlyStream) {
       rec.early_stream_fail = 'unreachable';
-      earlyStreamFail('\n[代理提示] 上游服务不可达，请稍后重试。');
+      earlyStreamFail('\n[代理提示] 上游服务不可达 ' + upDetail + '，请检查 UPSTREAM_BASE_URL 与网络。');
       return;
     }
     res.writeHead(502, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: { message: 'proxy: upstream unreachable' } }));
+    res.end(JSON.stringify({
+      error: {
+        message: 'proxy: upstream unreachable ' + upDetail,
+        type: 'upstream_unreachable',
+        upstream: upName,
+        reason: upReason,
+        defaultLocal: UPSTREAM_FROM_DEFAULT,
+        hint: UPSTREAM_FROM_DEFAULT
+          ? '当前未配置上游，使用的是本地默认地址 ' + UPSTREAM.origin + '。请设置 UPSTREAM_BASE_URL 与 UPSTREAM_API_KEY，或先启动本地 Ollama。'
+          : '请检查 UPSTREAM_BASE_URL / UPSTREAM_API_KEY 是否正确、上游是否可达。',
+      },
+    }));
     return;
   }
 
@@ -8026,6 +8070,16 @@ function startServer(noInject) {
         uptime: Math.round((Date.now() - GENERIC_CONF.startedAt) / 1000),
         version: GENERIC_CONF.version,
         upstreams: UPSTREAMS_LIB.summary(),
+        upstream: {
+          // 是否使用了本地兜底地址（未配置任何上游时为 true）：零配置场景据此明确提示，
+          // 避免使用者误以为流量发往自己的网关，也保证绝不会悄悄发往作者私有网关
+          defaultLocal: UPSTREAM_FROM_DEFAULT,
+          configured: !UPSTREAM_FROM_DEFAULT,
+          origin: UPSTREAM.origin,
+          hint: UPSTREAM_FROM_DEFAULT
+            ? '未配置上游：当前转发到本地 ' + UPSTREAM.origin + '（Ollama 默认端口）。如需接入自建或云商上游，请在 .env 设置 UPSTREAM_BASE_URL 与 UPSTREAM_API_KEY，或运行 npm run setup。'
+            : '',
+        },
         cache: {
           answer: safeCall(() => ({
             on: ANSWER_CACHE_ON, size: ANSWER_CACHE.size, max: ANSWER_CACHE_MAX,
@@ -8141,7 +8195,11 @@ function startServer(noInject) {
   });
 
   server.listen(PORT, HOST, () => {
-    console.log(`[proxy] listening http://${HOST}:${PORT}/v1  ->  ${UPSTREAM.origin}`);
+    console.log(`[proxy] listening http://${HOST}:${PORT}/v1  ->  ${UPSTREAM.origin}${UPSTREAM_FROM_DEFAULT ? '  (default-local)' : ''}`);
+    if (UPSTREAM_FROM_DEFAULT) {
+      console.log('[proxy] WARN 未配置 UPSTREAM_BASE_URL / UPSTREAM_URL：已回落到本地 ' + UPSTREAM.origin);
+      console.log('[proxy]      如需接入自己的 OpenAI 兼容上游，执行 npm run setup 或编辑 .env 后重启');
+    }
     console.log(`[proxy] dashboard: http://${HOST}:${PORT}/dashboard`);
     console.log(`[proxy] log dir: ${LOG_DIR}${noInject ? '   (--no-inject)' : ''}`);
   });
@@ -8753,7 +8811,7 @@ async function doctorMain() {
     failed: failed.map((c) => c.check),
     warned: warned.map((c) => c.check),
     elapsed_ms: Date.now() - t0,
-    hint: '回退 fx 直连：把 DSH baseURL 改回 https://maas.qianwenaiapi.com/v1 并停用 8799 代理（详见 README-回退fx直连.md）',
+    hint: '排查顺序：1) 确认 .env 中 UPSTREAM_BASE_URL / UPSTREAM_API_KEY 指向你自己的 OpenAI 兼容上游（见 README「配置」与「排错 FAQ」）；2) 执行 npm run verify 一键自检 /health、/v1/models 与最小 chat；3) 法条库未配置时 statute 适配器自动降级为 generic-web，属正常行为。',
     checks,
   };
   console.log(JSON.stringify(out, null, 2));

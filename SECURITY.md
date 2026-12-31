@@ -1,6 +1,6 @@
 # 安全策略
 
-适用于 `generic-v1` 分支 / `v1.0.0-generic` Release（通用版）。
+适用于 `generic-v1` 分支 / `v1.0.1-generic` 及后续 Release（通用版）。
 
 ## 报告问题
 
@@ -14,6 +14,7 @@
 | 客户端鉴权 | 默认透传请求头 `Authorization`；代理自身不持有、不落盘任何客户端密钥 |
 | 本机凭据文件 | 通用版**默认不读取** `~/.dsh/.credentials.yaml`；仅在显式设置 `ALLOW_DSH_CREDENTIALS=1` 时作为最后兜底 |
 | 上游域名 | 文档与样例统一使用 `api.example.com`，不提交真实中转或商业通道地址 |
+| 零配置行为 | 未设置 `UPSTREAM_BASE_URL` / `UPSTREAM_URL` / `UPSTREAMS` 时，兜底**只指向本机** `http://127.0.0.1:11434/v1`（Ollama）。代码中不存在任何指向作者私有网关的兜底；`/health` 会标记 `upstream.defaultLocal=true`，转发失败时返回 `upstream_unreachable` 而非静默改道 |
 
 ## 入库禁止清单
 
