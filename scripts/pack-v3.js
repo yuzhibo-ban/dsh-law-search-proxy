@@ -1,9 +1,11 @@
-// 打包 D:\DSH_Law_Backup_final-20261217-v3.zip（只读收集 + 写入 zip，不改任何源文件）
+// 打包 <BACKUP_DIR>\DSH_Law_Backup_final-20261217-v3.zip（只读收集 + 写入 zip，不改任何源文件）
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const OUT = 'D:\\DSH_Law_Backup_final-20261217-v3.zip';
+// 备份目录占位符：默认 YOUR_BACKUP_DIR，可通过环境变量 BACKUP_DIR 覆盖
+const BACKUP_DIR = process.env.BACKUP_DIR || 'YOUR_BACKUP_DIR';
+const OUT = path.join(BACKUP_DIR, 'DSH_Law_Backup_final-20261217-v3.zip');
 const PROXY = __dirname;
 const PROFILE = path.join(process.env.USERPROFILE, '.dsh', 'profiles', 'desktop');
 const PPT_PKG = path.join(PROFILE, 'node_modules', 'dsh-ppt', 'cordis.patch.yml');
@@ -27,12 +29,12 @@ const items = [
   [path.join(PROXY, 'test-upstream-auth.js'), 'test-upstream-auth.js'],
   [path.join(PROXY, 'README-回退上游直连.md'), 'README-回退上游直连.md'],
   [path.join(PROXY, 'pack-v3.js'), 'pack-v3.js'],
-  ['D:\\DSH_Law_Backup\\restore.ps1', 'restore.ps1'],
-  ['D:\\DSH_Law_Backup\\DSHSearchProxy_Task.xml', 'DSHSearchProxy_Task.xml'],
-  ['D:\\DSH_Law_Backup\\DSH_Law_Backup_最终交接文档.md', 'docs/DSH_Law_Backup_最终交接文档.md'],
-  ['D:\\DSH_Law_Backup\\pre-v3-20261217\\cordis.patch.yml', 'rollback/pre-v3-20261217/cordis.patch.yml'],
-  ['D:\\DSH_Law_Backup\\pre-v3-20261217\\dsh-search-proxy.js', 'rollback/pre-v3-20261217/dsh-search-proxy.js'],
-  ['D:\\DSH_Law_Backup\\docs-preset-backup-20261217-1720\\cordis.patch.yml', 'rollback/docs-preset-backup-20261217-1720/cordis.patch.yml'],
+  [path.join(BACKUP_DIR, 'restore.ps1'), 'restore.ps1'],
+  [path.join(BACKUP_DIR, 'DSHSearchProxy_Task.xml'), 'DSHSearchProxy_Task.xml'],
+  [path.join(BACKUP_DIR, 'DSH_Law_Backup_最终交接文档.md'), 'docs/DSH_Law_Backup_最终交接文档.md'],
+  [path.join(BACKUP_DIR, 'pre-v3-20261217', 'cordis.patch.yml'), 'rollback/pre-v3-20261217/cordis.patch.yml'],
+  [path.join(BACKUP_DIR, 'pre-v3-20261217', 'dsh-search-proxy.js'), 'rollback/pre-v3-20261217/dsh-search-proxy.js'],
+  [path.join(BACKUP_DIR, 'docs-preset-backup-20261217-1720', 'cordis.patch.yml'), 'rollback/docs-preset-backup-20261217-1720/cordis.patch.yml'],
 ];
 
 const missing = [];

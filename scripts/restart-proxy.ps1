@@ -12,9 +12,9 @@
   校验规则：端口占用者的命令行若不含 dsh-search-proxy.js，立即中止，绝不强杀。
 
   用法（管理员 PowerShell）：
-    powershell -ExecutionPolicy Bypass -File "D:\DSH_Law_Backup\restart-proxy.ps1"
-    powershell -ExecutionPolicy Bypass -File "...\restart-proxy.ps1" -Port 8799 -ProxyDir "D:\...\dsh-search-proxy"
-    powershell -ExecutionPolicy Bypass -File "...\restart-proxy.ps1" -DryRun     # 只报告，不动进程
+    powershell -ExecutionPolicy Bypass -File "YOUR_BACKUP_DIR\restart-proxy.ps1"
+    powershell -ExecutionPolicy Bypass -File "YOUR_BACKUP_DIR\restart-proxy.ps1" -Port 8799 -ProxyDir "YOUR_PROXY_DIR\dsh-search-proxy"
+    powershell -ExecutionPolicy Bypass -File "YOUR_BACKUP_DIR\restart-proxy.ps1" -DryRun     # 只报告，不动进程
 #>
 
 [CmdletBinding()]
