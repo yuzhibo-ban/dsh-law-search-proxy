@@ -42,9 +42,9 @@ node dsh-search-proxy.js
 启动横幅会明确告诉你它到底把请求发给谁：
 
 ```text
-[proxy] listening http://127.0.0.1:8080/v1  ->  http://127.0.0.1:11434 (default-local)
-[proxy] WARN 未配置 UPSTREAM_BASE_URL / UPSTREAM_API_KEY：当前使用本地默认上游 http://127.0.0.1:11434
-              （Ollama 默认端口）。如需接入自建/云商上游，请设置 UPSTREAM_BASE_URL，或运行 npm run setup
+[proxy] listening http://127.0.0.1:8080/v1  ->  http://127.0.0.1:11434  (default-local)
+[proxy] WARN 未配置 UPSTREAM_BASE_URL / UPSTREAM_URL：已回落到本地 http://127.0.0.1:11434
+[proxy]      如需接入自己的 OpenAI 兼容上游，执行 npm run setup 或编辑 .env 后重启
 ```
 
 **零配置时不会转发到任何第三方网关**——目标就是本机 Ollama。没装 Ollama 也能启动、能看 `/health`、能开 `/dashboard`，只是 `/v1/chat/completions` 会明确报错而不是偷偷换地方：
