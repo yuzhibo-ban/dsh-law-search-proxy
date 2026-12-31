@@ -1,5 +1,8 @@
 # DSH Law Search Proxy
 
+> **本分支（`main`）是作者个人生产定制版，含本机路径与个人预设假设，不建议直接复用。**
+> 想直接跑起来，请用通用版分支 [`generic-v1`](https://github.com/yuzhibo-ban/dsh-law-search-proxy/tree/generic-v1)，版本见 [Releases](https://github.com/yuzhibo-ban/dsh-law-search-proxy/releases)（最新 `v1.0.1-generic`）。
+
 > 面向法学检索场景的 LLM 工具调用门控代理。把桌面端 AI 客户端的上游请求收拢到本地一层，按任务类型分流处理，并对日志与抓包做结构化脱敏。
 
 <p align="left">
