@@ -1,0 +1,22 @@
+{
+  "name": "nexus-live-monitor",
+  "version": "1.0.0",
+  "description": "Single-file sci-fi realtime monitoring dashboard: interactive tabs, hover oscilloscope, request drill-down modal, boot intro, built-in demo data, pluggable JSON/SSE backend. Zero dependencies.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "dashboard",
+    "monitor",
+    "realtime",
+    "sse",
+    "single-file",
+    "zero-dependency",
+    "cyberpunk"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=14"
+  }
+}
