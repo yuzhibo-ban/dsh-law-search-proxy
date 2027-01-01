@@ -4,7 +4,7 @@
 >
 > | 分支 / 产物 | 定位 | 建议 |
 > | --- | --- | --- |
-> | **`generic-v1`**（本分支，最新 `v1.0.1-generic`） | **通用版**：零硬编码、全配置外置，未配置上游时只连本机 Ollama，绝不隐式转发到任何第三方网关 | ✅ 想用就用这个 |
+> | **`generic-v1`**（本分支，最新 `v1.1.0-generic`） | **通用版**：零硬编码、全配置外置，未配置上游时只连本机 Ollama，绝不隐式转发到任何第三方网关 | ✅ 想用就用这个 |
 > | `main` | **个人生产定制版**：作者本机在用，含本地路径假设与个人预设 | ❌ 不推荐直接复用 |
 >
 > 两条分支代码完全隔离，互不影响。**本 README 只描述 `generic-v1`**。
@@ -162,6 +162,8 @@ node scripts/client-config.js --client=cherry-studio # 单个
 | `SLICE_TITLE_CHECK` | `1` | 标题—正文一致性校验开关 |
 | `REJECT_LOW_CONFIDENCE` | `0` | 低于该置信度的检索结果丢弃（0 = 不过滤） |
 | `GUARD_DIRECTIVE_ON` | `1` | 是否注入"资料不足应拒答"防幻觉指令 |
+| `OFFLINE_GUIDING_CASES` | `1` | 离线指导性案例库开关（需 `data/guiding-cases.db` 与 Node 22.5+，缺库自动禁用） |
+| `OFFLINE_GUIDING_DB` | 空 | 自定义离线案例库路径（留空用 `data/guiding-cases.db`） |
 
 ### 多上游
 
@@ -241,6 +243,32 @@ adapters.register({
 ```
 
 切片长度 `SLICE_MAX_CHARS`、标题—正文一致性阈值 `SLICE_TITLE_CHECK`、低置信度拒收 `REJECT_LOW_CONFIDENCE`、防幻觉指令开关 `GUARD_DIRECTIVE_ON` 全部可配置。
+
+---
+
+### 离线指导性案例库（可选，Node 22.5+）
+
+可选组件：把**最高法指导性案例（第 1–291 号）**与**最高检指导性案例（检例第 1–261 号）**共 552 件落到本地 SQLite。命中时直接返回案号 / 裁判要点，不再走慢速网页检索；缺库或 Node < 22.5 时自动禁用，行为与未安装时完全一致。
+
+```bash
+npm run build:cases   # 抓取两高官网公开页面并构建 data/guiding-cases.db（串行 + 0.3s 间隔，约数分钟）
+```
+
+| 脚本 | 作用 |
+| --- | --- |
+| `scripts/build-guiding-cases-db.js` | 最高法官网「权威发布 > 指导性案例」列表（第 70 号起；新增批次可增量补抓） |
+| `scripts/fill-guiding-cases-missing.js` | 官网站内搜索补齐旧路径的 1–69 号 |
+| `scripts/build-spp-guiding-cases-db.js` | 最高检官网「指导性案例」批次页 → 检例；并把表迁为 `(source, case_no)` 复合主键 |
+| `scripts/fix-spp-titles.js` | 按页面原文修正最高检旧批次的案名与正文前缀 |
+| `scripts/fill-spp-missing.js` | 补齐批次页未列出的 11 件（检例第 57–59、81–84、90–93 号） |
+
+行为说明：
+
+- 仅当提问含「指导案例 / 指导性案例 / 检例」时查本地库：带编号直接按号命中（`检例` 查最高检、`指导案例` 查最高法，查不到时互相兜底）；不带编号按关键词打分返回前 3 条；
+- 日志新增 `guiding_source / guiding_hit / guiding_count / guiding_score / guiding_via`，命中时 `channel=local_guiding`；
+- 关闭：`OFFLINE_GUIDING_CASES=0`；自定义路径：`OFFLINE_GUIDING_DB=/path/to/guiding-cases.db`；
+- 数据来自两高及省级检察院官网公开页面（无需登录、礼貌抓取）；未收录地方参考性案例、公报案例与裁判文书网全文；
+- 数据库文件不入库（`.gitignore` 忽略 `data/`），需在本地运行上述脚本生成。
 
 ---
 
@@ -361,7 +389,8 @@ journalctl -u dsh-search-proxy -f
 │   ├── env.js                   # 配置装载：环境变量 > .env > config.json > 默认值 + 启动校验
 │   ├── strategies.js            # 策略装载与应用（strip / whitelist / passthrough）
 │   ├── upstreams.js             # 多上游池：权重选择、探活、失败回退、400 降级重试、健康统计
-│   └── adapters.js              # 检索适配器：generic-web / statute / 自定义
+│   ├── adapters.js              # 检索适配器：generic-web / statute / 自定义
+│   ├── guiding-cases-offline.js # 离线指导性案例库查询（可选，需 data/guiding-cases.db）
 ├── strategies.json              # 内置 lean / docs / passthrough 策略
 ├── config.example.json          # config.json 示例
 ├── .env.example                 # 环境变量示例（全部可留空）
@@ -375,6 +404,9 @@ journalctl -u dsh-search-proxy -f
 │   ├── verify.js                # 自检：/health + /v1/models + 最小 chat（--mock 可免上游）
 │   ├── client-config.js         # 打印 Cherry Studio / Chatbox / Open WebUI / DSH 的占位配置
 │   ├── smoke-test.js            # 冒烟测试（20 项断言，无外网依赖）
+│   ├── build-guiding-cases-db.js / fill-guiding-cases-missing.js
+│   ├── build-spp-guiding-cases-db.js / fix-spp-titles.js / fill-spp-missing.js
+│   │                            # 离线指导性案例库构建脚本（npm run build:cases）
 │   └── scan-secrets.js          # 提交前敏感信息扫描
 ├── docs/generic-architecture.md # 架构与请求生命周期
 ├── Dockerfile / docker-compose.yml
@@ -389,6 +421,7 @@ npm run smoke          # 20 项冒烟断言（启动本地假上游，不访问�
 npm run verify         # 对已运行的实例自检 /health + /v1/models + 一次最小 chat，输出 PASS/FAIL
 npm run verify:mock    # 无需真实上游：自动拉起 mock 上游 + 临时实例（18799）跑全链路
 npm run scan:secrets   # 敏感信息扫描
+npm run build:cases    # 可选：构建离线指导性案例库（需 Node 22.5+，访问两高官网）
 ```
 
 `verify` 只打印占位/脱敏信息，不会把真实 Key 输出到终端或日志。
@@ -418,4 +451,4 @@ MIT，见 [LICENSE](LICENSE)。
 
 ### 与个人版的关系
 
-`main` 分支是作者本机生产使用的定制版，包含本地路径假设与个人预设，仅作留档，**不建议直接复用**。通用版（`generic-v1` 分支 / 最新 `v1.0.1-generic`）去掉了全部个人依赖，任何具备 OpenAI 兼容上游的人都能按 `.env.minimal` 或 `npm run setup` 跑起来。两条分支独立演化，本 README 只描述通用版。
+`main` 分支是作者本机生产使用的定制版，包含本地路径假设与个人预设，仅作留档，**不建议直接复用**。通用版（`generic-v1` 分支 / 最新 `v1.1.0-generic`）去掉了全部个人依赖，任何具备 OpenAI 兼容上游的人都能按 `.env.minimal` 或 `npm run setup` 跑起来。两条分支独立演化，本 README 只描述通用版。

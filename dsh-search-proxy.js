@@ -36,6 +36,12 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
+// 指导性案例离线库（可选）：先运行 scripts/build-guiding-cases-db.js 等脚本生成 data/guiding-cases.db
+// 缺文件或 Node < 22.5（无 node:sqlite）时自动禁用，不影响主链路；OFFLINE_GUIDING_CASES=0 可显式关闭
+let GUIDING_OFFLINE = null;
+try { GUIDING_OFFLINE = require('./lib/guiding-cases-offline'); } catch (e) { GUIDING_OFFLINE = null; }
+const GUIDING_OFFLINE_ON = String(process.env.OFFLINE_GUIDING_CASES || 'true').toLowerCase() !== 'false';
+
 // ───────── 外置配置（20261217 v3）─────────
 // 读 config/proxy-settings.json；优先级：环境变量 > 配置文件 > 内置默认（默认值保持原状）。
 // 支持项：proxyPort / upstreamBase / zhipuApiKey / dataDir / logLevel
@@ -1254,7 +1260,7 @@ function buildRegionTarget(text, region) {
 // ───────── 指导案例智能路由 ─────────
 // 目的：“最高法指导案例”类问题命中率极低，必须把检索式固定到案例体系话术（指导案例+裁判要点+案号），
 // 并在权威域里优先保留法院系统（court.gov.cn / 案例库 / 裁判文书网）条目。
-const GUIDE_CASE_RE = /(指导性案例|指导案例|公报案例|典型案例|参考案例|类案检索|裁判要点)/;
+const GUIDE_CASE_RE = /(指导性案例|指导案例|检例|公报案例|典型案例|参考案例|类案检索|裁判要点)/;
 const CASE_NO_RE = /第?\s*([0-9]{1,4})\s*号/;
 const CASE_TOPIC_STOP = /(指导性案例|指导案例|公报案例|典型案例|参考案例|类案检索|裁判要点|最高法|最高人民法院|关于|有关|涉及|相关|的|了|吗|呢|请问|帮我|查一下|找一下|一下)/g;
 // 复合提问会把实时/口语词混进案例主题（如「今天世界发生了什么大事？顺便…劳动争议的指导案例」），
@@ -1272,8 +1278,9 @@ function detectGuideCase(text) {
     .replace(GC_TOPIC_NOISE_RE, ' ')
     .replace(/[？?！!。，,；;：:、"'《》]/g, ' ').replace(/\s+/g, ' ').trim();
   if (topic.length > 40) topic = topic.slice(0, 40);
-  // 指定检索式：优先锁定最高法官网（公报/案例库），正文仍走既有提取切片
-  const parts = ['site:court.gov.cn', '最高人民法院', kind];
+  // 指定检索式：优先锁定官方站点（最高法/最高检），正文仍走既有提取切片
+  const isSpp = /检例|最高检|人民检察院/.test(s);
+  const parts = isSpp ? ['site:spp.gov.cn', '最高人民检察院', kind] : ['site:court.gov.cn', '最高人民法院', kind];
   if (no) parts.push(`第${no}号`);
   if (topic) parts.push(topic);
   parts.push('裁判要点');
@@ -1615,7 +1622,7 @@ function buildGuideFallbackQuery(plainQuery, firstQuery) {
   const kind = String(gc.kind || '指导案例');
   const parts = [];
   if (topic) parts.push(topic);
-  parts.push(kind.indexOf('案例') >= 0 ? kind : '指导案例');
+  parts.push(kind === '检例' ? '检例' : (kind.indexOf('案例') >= 0 ? kind : '指导案例'));
   parts.push('案号');
   parts.push('裁判要点');
   return parts.join(' ').replace(/\bsite:\S+\s*/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -1762,7 +1769,7 @@ function allowFormatInject(hybrid, rec) {
 // legal    ：法律垂类，走原混合检索链路（官方库 + 网络搜索 + 混合资料块 + 强格式指令）
 // realtime ：实时信息，走 360/Bing 轻量检索，只打 [联网搜索结果] 标签，不带任何法律格式
 // chit_chat：闲聊/通用，完全绕过检索与注入，用户原句原样透传
-const LEGAL_KW_RE = /案例|判例|指导性|公报|类案|劳动争议|工伤|欠薪|讨薪|法|条|解释|规定|条例|办法|细则|诉讼|起诉|应诉|上诉|再审|合同|协议|条款|判决|裁定|仲裁|赔偿|违约|侵权|律师|法院|检察|公安|权益|举证|证据|时效|管辖|合规|监管|处罚|罚款|刑罚|量刑|责任|纠纷|商标|专利|著作权|知识产权/;
+const LEGAL_KW_RE = /案例|判例|指导性|公报|类案|劳动争议|工伤|欠薪|讨薪|法|条|解释|规定|条例|办法|细则|诉讼|起诉|应诉|上诉|再审|合同|协议|条款|判决|裁定|仲裁|赔偿|违约|侵权|律师|法院|检察|公安|权益|举证|证据|时效|管辖|合规|监管|处罚|罚款|刑罚|量刑|责任|纠纷|商标|专利|著作权|知识产权|检例/;
 const RT_WORD_RE = /天气|气温|降温|升温|降雨|下雨|台风|空气质量|雾霾|汇率|股价|股票|大盘|涨跌|涨幅|跌幅|涨停|油价|金价|房价|比分|赛程|赛果|新闻|头条|热搜|热点|最新|实时|当前|几点|几号|星期几|周几|日期|放假|调休|限行|航班|车次|快递|物流|票房|开奖/i;
 
 // 时间词 + 事件词组合：覆盖“今天全世界发生了什么”这类不含 news/最新 等关键词的资讯型提问
@@ -3763,7 +3770,7 @@ async function fetchExcerpt(url, signal, query) {
 // ───────────────────────── 注入块 ─────────────────────────
 function buildBlock(items) {
   return items.map((it, i) => {
-    const tag = it.unknown ? '[来源未知] ' : (it.official ? NPC_HIT_TAG + ' ' : '');
+    const tag = it.unknown ? '[来源未知] ' : (it.official ? (it.offline ? '[官方·两高指导性案例] ' : NPC_HIT_TAG + ' ') : '');
     const snip = sanitizeNetText(it.snippet);
     const body = sanitizeNetText(it.excerpt);
     const lines = [`${tag}[${i + 1}] ${it.title}`, it.url];
@@ -4199,7 +4206,7 @@ function isInternalRequest(body, userText) {
 // ───────────────────────── 日志（JSONL 按天） ─────────────────────────
 // v10 日志白名单：只落「时间 / 原问题 / 路由 / 耗时 / Token / 命中状态」。
 // 历史上的 excerpt 整段资料切片、完整 Base64、user_msg_dump 全量消息体一律不再入库，日志体积与检索成本同步下降。
-const LOG_FIELDS = ['ts', 'channel', 'route_rule', 'internal', 'user_head', 'user_query_len', 'rewritten_query', 'search_query', 'duration_ms', 'status', 'injected', 'result_count', 'top_domain', 'prompt_tokens', 'completion_tokens', 'cached_tokens', 'deep_trigger', 'deep_degrade', 'has_image', 'native_img_parts', 'trivial', 'rewrite_skipped', 'degraded', 'upstream_error', 'pre_ms', 'up_ms', 'npc_ms', 'routing_mode', 'routing_modes', 'job_source', 'job_raw', 'job_items', 'job_kept', 'job_ms', 'job_degraded', 'job_store_error', 'tool_gate', 'tool_gate_hit', 'tool_gate_why', 'tools_in', 'tools_out', 'tools_stripped', 'tools_kept', 'tools_keep_hit', 'notool_msg', 'toolcalls_removed', 'tool_retry_nostrip', 'tool_retry_trigger_status', 'retry_status', 'tool_retry_error'];
+const LOG_FIELDS = ['ts', 'channel', 'route_rule', 'internal', 'user_head', 'user_query_len', 'rewritten_query', 'search_query', 'duration_ms', 'status', 'injected', 'result_count', 'top_domain', 'prompt_tokens', 'completion_tokens', 'cached_tokens', 'deep_trigger', 'deep_degrade', 'has_image', 'native_img_parts', 'trivial', 'rewrite_skipped', 'degraded', 'upstream_error', 'pre_ms', 'up_ms', 'npc_ms', 'routing_mode', 'routing_modes', 'job_source', 'job_raw', 'job_items', 'job_kept', 'job_ms', 'job_degraded', 'job_store_error', 'tool_gate', 'tool_gate_hit', 'tool_gate_why', 'tools_in', 'tools_out', 'tools_stripped', 'tools_kept', 'tools_keep_hit', 'notool_msg', 'toolcalls_removed', 'tool_retry_nostrip', 'tool_retry_trigger_status', 'retry_status', 'tool_retry_error', 'guiding_source', 'guiding_hit', 'guiding_count', 'guiding_score', 'guiding_via'];
 // ── 日志白名单 + 脱敏（20261217 v3）──
 // 落盘只允许 LOG_FIELDS 白名单字段；禁止 Base64 / data URI / 完整网页 / 完整消息体落盘。
 const LOG_VALUE_MAX = 160;
@@ -6084,6 +6091,18 @@ async function searchWithFallback(query, signal, plainQuery, opts) {
   // tech 技术通道：绕开 AUTH_SUFFIX 政府域白名单，只走 TECH_ALLOW 技术域（过滤为空则不拦截）
   if (opts && opts.tech) return await searchTech(firstQuery, plainQuery || firstQuery);
   if (adv) {
+    // 指导性案例离线库优先（可选）：问题含「指导案例 / 指导性案例 / 检例」时先查本地库，未命中再走原网页检索
+    if (adv === 'guiding_case' && GUIDING_OFFLINE_ON && GUIDING_OFFLINE && /指导性?案例|检例/.test(`${firstQuery} ${plainQuery || ''}`)) {
+      try {
+        const g = GUIDING_OFFLINE.lookup(plainQuery || firstQuery, firstQuery);
+        if (g && g.items && g.items.length) {
+          return { items: g.items, degraded: false, rec: {
+            channel: 'local_guiding', guiding_source: 'local_db', guiding_hit: 1,
+            guiding_count: g.items.length, guiding_score: g.score || 0, guiding_via: g.via || '',
+          } };
+        }
+      } catch (e) { /* 本地失败回落原链路 */ }
+    }
     const rr = await runAdvancedSearch(adv, firstQuery, plainQuery || firstQuery, {
       region: (opts && opts.region) || '',
       caseNo: (opts && opts.caseNo) || '',

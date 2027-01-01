@@ -1,6 +1,6 @@
 # 安全策略
 
-适用于 `generic-v1` 分支 / `v1.0.1-generic` 及后续 Release（通用版）。
+适用于 `generic-v1` 分支 / `v1.1.0-generic` 及后续 Release（通用版）。
 
 ## 报告问题
 

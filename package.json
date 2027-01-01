@@ -1,6 +1,6 @@
 {
   "name": "dsh-search-proxy-generic",
-  "version": "1.0.1-generic",
+  "version": "1.1.0-generic",
   "private": false,
   "description": "Generic, MIT-licensed search-injection proxy for OpenAI-compatible chat clients: tool gating strategies, multi-upstream failover, pluggable retrieval adapters, LGPL-free single-file server.",
   "main": "dsh-search-proxy.js",
@@ -10,7 +10,8 @@
     "verify": "node scripts/verify.js",
     "verify:mock": "node scripts/verify.js --mock",
     "client-config": "node scripts/client-config.js",
-    "check": "node --check dsh-search-proxy.js && node --check lib/env.js && node --check lib/strategies.js && node --check lib/upstreams.js && node --check lib/adapters.js && node --check scripts/setup.js && node --check scripts/verify.js && node --check scripts/client-config.js",
+    "check": "node --check dsh-search-proxy.js && node --check lib/env.js && node --check lib/strategies.js && node --check lib/upstreams.js && node --check lib/adapters.js && node --check lib/guiding-cases-offline.js && node --check scripts/setup.js && node --check scripts/verify.js && node --check scripts/client-config.js && node --check scripts/build-guiding-cases-db.js && node --check scripts/fill-guiding-cases-missing.js && node --check scripts/build-spp-guiding-cases-db.js && node --check scripts/fix-spp-titles.js && node --check scripts/fill-spp-missing.js",
+    "build:cases": "node scripts/build-guiding-cases-db.js && node scripts/fill-guiding-cases-missing.js && node scripts/build-spp-guiding-cases-db.js && node scripts/fix-spp-titles.js && node scripts/fill-spp-missing.js",
     "smoke": "node scripts/smoke-test.js",
     "scan:secrets": "node scripts/scan-secrets.js"
   },

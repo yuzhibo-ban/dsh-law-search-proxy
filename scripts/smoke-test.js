@@ -31,7 +31,7 @@ function ok(name, cond, extra) {
 }
 
 // ── 1. 语法检查 ───────────────────────────────────────────────────────────
-const syntaxTargets = ['dsh-search-proxy.js', 'lib/env.js', 'lib/strategies.js', 'lib/upstreams.js', 'lib/adapters.js', 'scripts/scan-secrets.js'];
+const syntaxTargets = ['dsh-search-proxy.js', 'lib/env.js', 'lib/strategies.js', 'lib/upstreams.js', 'lib/adapters.js', 'lib/guiding-cases-offline.js', 'scripts/scan-secrets.js', 'scripts/build-guiding-cases-db.js', 'scripts/fill-guiding-cases-missing.js', 'scripts/build-spp-guiding-cases-db.js', 'scripts/fix-spp-titles.js', 'scripts/fill-spp-missing.js'];
 for (const t of syntaxTargets) {
   const r = spawnSync(process.execPath, ['--check', path.join(ROOT, t)], { encoding: 'utf8' });
   ok('node --check ' + t, r.status === 0, (r.stderr || '').split('\n')[0]);
