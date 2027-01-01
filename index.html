@@ -467,6 +467,7 @@ button{font-family:inherit}
        modules            : 能力模块列表 [[capsKey, 名称, 说明], ...]
      ══════════════════════════════════════════════════════════════════ */
   var CFG = {
+    version: '1.1.0',
     brand: 'NEXUS // LIVE',
     tag: 'LIVE',
     subtitle: '检索增强网关 · 实时态势',
@@ -1037,7 +1038,7 @@ button{font-family:inherit}
     $('foot').innerHTML =
       '<span>PID ' + s.pid + ' · ' + esc(s.node || '') + '</span>' +
       '<span>' + (DEMO ? '内置演示数据（合成 · 非真实业务）' : '只读遥测 · 数据来自监控接口') + '</span>' +
-      '<span>NEXUS Live Monitor · MIT License</span>' +
+      '<span>NEXUS Live Monitor v' + esc(CFG.version || '') + ' · MIT License</span>' +
       '<span>同步 ' + hhmmss(D.ts) + '</span>';
   }
 
